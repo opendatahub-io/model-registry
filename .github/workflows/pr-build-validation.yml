@@ -381,6 +381,8 @@ jobs:
           set -euo pipefail
           ./scripts/validate-build.sh downstream
 
+  # Branch protection should require only this summary check. The individual
+  # jobs are implementation details and may be rerun independently.
   summary:
     name: Build Validation Summary
     runs-on: ubuntu-latest

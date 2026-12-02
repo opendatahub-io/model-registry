@@ -53,15 +53,15 @@ The `Downstream Variant Contract` job fetches the pinned commit `DOWNSTREAM_REF`
 - Builds `jobs/async-upload/Dockerfile` for `linux/amd64`.
 - Imports `job`, `job.entrypoint`, `job.healthcheck`, and `model_registry` inside the image.
 - Runs `pip check` and the job healthcheck module.
-- Verifies `cosign` and `skopeo` are present, the image runs as UID `1000`, and the image config contains a `HEALTHCHECK`.
+- Verifies `cosign` and `skopeo` are present, the image runs as UID `1000`, and the image config contains a `HEALTHCHECK`; a missing directive fails the job.
 
 ### Operator Integration (KinD)
 
 - Loads the image built by the server phase into Kind, so the operator reconciles the same bytes that were just tested rather than a registry tag.
 - Deploys `opendatahub-io/model-registry-operator` at a pinned commit from `config/default`.
-- Pins `RELATED_IMAGE_ODH_MODEL_REGISTRY_IMAGE` to the PR image. This matters: the operator resolves workload images from `RELATED_IMAGE_*`, so patching the Deployment spec alone leaves `:latest` in play.
+- Pins `RELATED_IMAGE_ODH_MODEL_REGISTRY_IMAGE` to the PR image, waits for the operator rollout, and verifies every running manager pod carries that value. This matters: the operator resolves workload images from `RELATED_IMAGE_*`, so patching the Deployment spec alone leaves `:latest` in play.
 - Applies `config/samples/mysql` and waits for `modelregistry-sample` to become `Available`.
-- Asserts the reconcile actually happened: `modelregistry.opendatahub.io/finalizer` is present, the rendered server Deployment uses the PR image, and no container restarts after the Deployment reports `Available`. A restart during startup is reported with the previous container logs but does not fail the phase, because the server can legitimately start before MySQL accepts connections.
+- Asserts the reconcile actually happened: `modelregistry.opendatahub.io/finalizer` is present, the rendered server Deployment uses the PR image, the non-terminating server container's runtime imageID matches the digest Kind loaded, and no container restarts after the Deployment reports `Available`. Checking the rendered image alone is not enough because a pod can keep running older bytes under the same tag. A restart during startup is reported with the previous container logs but does not fail the phase, because the server can legitimately start before MySQL accepts connections.
 - Dumps operator logs, pod state, the `ModelRegistry` resource, and recent events inside the failing step.
 
 This is the layer container checks cannot reach: CRD installation, RBAC, image wiring, and controller reconcile behaviour.
@@ -128,7 +128,7 @@ KUSTOMIZE_BIN=/path/to/kustomize KUBECONFORM_BIN=/path/to/kubeconform \
 
 The workflow installs kustomize and kubeconform after checking their published SHA-256 digests. Locally, kustomize is required for the `manifests` check; the RBAC identity check also requires Go. If kubeconform or `jq` is missing, schema validation is skipped with a warning. Kubeconform downloads schemas on first use.
 
-`hermetic` needs only Go and Python; it does not require Docker. It takes a few minutes because it downloads modules and wheels with network access before the offline phase.
+`hermetic` needs only Go and Python 3 with `venv` plus a `pip` that supports `--dry-run`; it does not require Docker. It takes a few minutes because it downloads modules and wheels with network access before the offline phase. Missing prerequisites fail the phase rather than downgrading it to Go-only coverage.
 
 ## Skipping the workflow
 
@@ -187,17 +187,8 @@ The workflow re-evaluates the skip decision when a PR is edited or its labels ch
 
 ## Making the checks required
 
-Repository administrators can mark these jobs as required status checks in branch protection:
+Repository administrators should require only `Build Validation Summary` in branch protection. Do not require the individual job names: they are implementation details, and requiring each one makes partial reruns and independent failures block merges unnecessarily.
 
-- `Hermetic Build Preflight`
-- `Static Validation Checks`
-- `Build and Validate Server Image`
-- `Build and Validate Async Upload Image`
-- `Validate Manifests`
-- `Operator Integration (KinD)`
-- `Downstream Variant Contract`
-- `Build Validation Summary`
-
-`Build Validation Summary` is the simplest required check: it passes only when every other job succeeds or is skipped.
+`Build Validation Summary` passes only when every applicable job succeeds. The skip gate may deliberately classify a PR as out of scope when it changes no Konflux-relevant inputs; in that case the summary passes without running the build jobs.
 
 The workflow is intentionally self-contained and uses only `contents: read` permissions.

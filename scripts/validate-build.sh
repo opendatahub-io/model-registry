@@ -673,50 +673,50 @@ validate_hermetic() (
   workdir="$(mktemp -d)"
   trap 'chmod -R u+w "$workdir" 2>/dev/null || true; rm -rf "$workdir"' EXIT
 
-  if command -v go >/dev/null 2>&1; then
-    local modcache="$workdir/gomodcache"
-    info "Populating an isolated Go module cache with network access..."
-    GOMODCACHE="$modcache" GOFLAGS="-mod=readonly" go mod download
-    pass "Go module cache populated"
-
-    info "Compiling with GOPROXY=off (mirrors a Hermeto-prefetched build)..."
-    GOMODCACHE="$modcache" GOPROXY=off GOFLAGS="-mod=readonly" \
-      CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -o "$workdir/model-registry" .
-    pass "Go build succeeds from the module cache alone"
-  else
-    warn "go not available; skipping hermetic Go build"
+  if ! command -v go >/dev/null 2>&1; then
+    err "go is required for the hermetic preflight"
+    return 1
   fi
+  local modcache="$workdir/gomodcache"
+  info "Populating an isolated Go module cache with network access..."
+  GOMODCACHE="$modcache" GOFLAGS="-mod=readonly" go mod download
+  pass "Go module cache populated"
+
+  info "Compiling with GOPROXY=off (mirrors a Hermeto-prefetched build)..."
+  GOMODCACHE="$modcache" GOPROXY=off GOFLAGS="-mod=readonly" \
+    CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -o "$workdir/model-registry" .
+  pass "Go build succeeds from the module cache alone"
 
   local requirements="jobs/async-upload/requirements.txt"
-  if command -v python3 >/dev/null 2>&1; then
-    local wheelhouse="$workdir/wheelhouse"
-    mkdir -p "$wheelhouse"
-    info "Downloading async-upload distributions with network access..."
-    python3 -m pip download --quiet --disable-pip-version-check \
-      --only-binary=:all: -r "$requirements" -d "$wheelhouse" \
-      || python3 -m pip download --quiet --disable-pip-version-check \
-        -r "$requirements" -d "$wheelhouse"
-    pass "Async-upload distributions downloaded to a local wheelhouse"
-
-    # Resolve inside a venv so PEP 668 externally-managed environments
-    # (Homebrew, Debian) do not block the dry-run install.
-    if ! python3 -m venv "$workdir/venv" >/dev/null 2>&1; then
-      warn "python3 venv support missing; skipping hermetic Python resolution"
-      return 0
-    fi
-    local venv_python="$workdir/venv/bin/python"
-    if ! "$venv_python" -m pip install --help 2>/dev/null | grep -q -- '--dry-run'; then
-      warn "pip without --dry-run support; skipping hermetic Python resolution"
-      return 0
-    fi
-
-    info "Resolving async-upload requirements with --no-index..."
-    "$venv_python" -m pip install --dry-run --quiet --disable-pip-version-check \
-      --no-index --find-links "$wheelhouse" -r "$requirements"
-    pass "Async-upload requirements resolve from the wheelhouse alone"
-  else
-    warn "python3 not available; skipping hermetic Python resolution"
+  if ! command -v python3 >/dev/null 2>&1; then
+    err "python3 is required for the hermetic preflight"
+    return 1
   fi
+  local wheelhouse="$workdir/wheelhouse"
+  mkdir -p "$wheelhouse"
+  info "Downloading async-upload distributions with network access..."
+  python3 -m pip download --quiet --disable-pip-version-check \
+    --only-binary=:all: -r "$requirements" -d "$wheelhouse" \
+    || python3 -m pip download --quiet --disable-pip-version-check \
+      -r "$requirements" -d "$wheelhouse"
+  pass "Async-upload distributions downloaded to a local wheelhouse"
+
+  # Resolve inside a venv so PEP 668 externally-managed environments
+  # (Homebrew, Debian) do not block the dry-run install.
+  if ! python3 -m venv "$workdir/venv" >/dev/null 2>&1; then
+    err "python3 venv support is required (install python3-venv on Debian/Ubuntu)"
+    return 1
+  fi
+  local venv_python="$workdir/venv/bin/python"
+  if ! "$venv_python" -m pip install --help 2>/dev/null | grep -q -- '--dry-run'; then
+    err "pip with --dry-run support is required for the hermetic preflight"
+    return 1
+  fi
+
+  info "Resolving async-upload requirements with --no-index..."
+  "$venv_python" -m pip install --dry-run --quiet --disable-pip-version-check \
+    --no-index --find-links "$wheelhouse" -r "$requirements"
+  pass "Async-upload requirements resolve from the wheelhouse alone"
 )
 
 check_rendered_rbac_identity() {
@@ -1143,10 +1143,10 @@ validate_async_upload() {
   local healthcheck
   healthcheck=$(docker inspect -f '{{json .Config.Healthcheck}}' "$ASYNC_IMAGE")
   if [ "$healthcheck" = "null" ] || [ -z "$healthcheck" ]; then
-    warn "Async-upload image has no HEALTHCHECK"
-  else
-    pass "Async-upload image defines a HEALTHCHECK"
+    err "Async-upload image has no HEALTHCHECK"
+    return 1
   fi
+  pass "Async-upload image defines a HEALTHCHECK"
 
   pass "Async-upload image validation passed"
 }
@@ -1161,6 +1161,7 @@ validate_operator() (
   require_cmd docker
   require_cmd kind
   require_cmd kubectl
+  require_cmd jq
 
   local cluster="${KIND_CLUSTER_NAME:-mr-operator-validation}"
   local node_image="${KIND_NODE_IMAGE:-kindest/node:v1.33.7}"
@@ -1215,6 +1216,35 @@ validate_operator() (
   kind load docker-image "$SERVER_IMAGE" --name "$cluster"
   pass "PR image is available in the cluster"
 
+  local kind_node loaded_image_digests
+  if ! kind_node=$(kind get nodes --name "$cluster" | sed -n '1p'); then
+    err "Could not list Kind nodes for cluster $cluster"
+    return 1
+  fi
+  if [ -z "$kind_node" ]; then
+    err "Could not resolve a Kind node for cluster $cluster"
+    return 1
+  fi
+  normalize_image_digest() {
+    local ref="${1#docker-pullable://}"
+    printf '%s\n' "${ref##*@}"
+  }
+  # Docker's local image ID is not necessarily the digest containerd reports
+  # for the imported tag. Capture containerd's identity now and compare it with
+  # the running container's imageID after the workload rollout.
+  if ! loaded_image_digests=$(
+    docker exec "$kind_node" crictl inspecti --output json "$SERVER_IMAGE" \
+      | jq -r '[.status.id // empty, ((.status.repoDigests // [])[])] | .[] | split("@")[-1]' \
+      | sed '/^$/d' | sort -u
+  ); then
+    err "Could not read the loaded image digest from Kind node $kind_node"
+    return 1
+  fi
+  if [ -z "$loaded_image_digests" ]; then
+    err "Kind node $kind_node has no digest for loaded image $SERVER_IMAGE"
+    return 1
+  fi
+
   info "Deploying model-registry-operator at ${operator_ref:0:12}..."
   kubectl --context "$context" apply -k "${operator_repo}/config/default?ref=${operator_ref}"
 
@@ -1229,6 +1259,34 @@ validate_operator() (
     return 1
   fi
   pass "Operator is Available"
+
+  local operator_rows
+  operator_rows=$(kubectl --context "$context" -n "$operator_ns" get pods \
+    -l control-plane=controller-manager -o json | jq -r '
+      .items[]
+      | select(.metadata.deletionTimestamp == null and .status.phase == "Running")
+      | .metadata.name as $pod
+      | [$pod, ([.spec.containers[]?.env[]? | select(.name == "RELATED_IMAGE_ODH_MODEL_REGISTRY_IMAGE") | (.value // "")] | first // "")] | @tsv
+    ')
+  if [ -z "$operator_rows" ]; then
+    err "No running operator manager pod sets RELATED_IMAGE_ODH_MODEL_REGISTRY_IMAGE"
+    dump_operator_state
+    return 1
+  fi
+  local operator_mismatch=""
+  while IFS=$'\t' read -r pod operator_image_var; do
+    [ -n "$pod" ] || continue
+    if [ "$operator_image_var" != "$SERVER_IMAGE" ]; then
+      operator_mismatch+="pod ${pod} resolves '${operator_image_var:-<unset>}', expected '${SERVER_IMAGE}'"$'\n'
+    fi
+  done <<< "$operator_rows"
+  if [ -n "$operator_mismatch" ]; then
+    err "Running operator pods do not resolve the PR image:"
+    printf '%s' "$operator_mismatch"
+    dump_operator_state
+    return 1
+  fi
+  pass "Running operator pods resolve the server image to the PR image"
 
   info "Creating the MySQL-backed ModelRegistry sample..."
   kubectl --context "$context" apply -k "${operator_repo}/config/samples/mysql?ref=${operator_ref}" >/dev/null
@@ -1373,6 +1431,47 @@ validate_operator() (
     kubectl --context "$context" -n "$registry_ns" logs -l component=model-registry --previous --tail=50 || true
   fi
   pass "Model Registry pods are stable after reaching Available"
+
+  local workload_container runtime_rows
+  workload_container=$(kubectl --context "$context" -n "$registry_ns" get deployment \
+    -l component=model-registry -o jsonpath='{.items[0].spec.template.spec.containers[0].name}')
+  runtime_rows=$(kubectl --context "$context" -n "$registry_ns" get pods \
+    -l component=model-registry -o json | jq -r --arg container "$workload_container" '
+      .items[]
+      | select(.metadata.deletionTimestamp == null)
+      | .metadata.name as $pod
+      | .status.containerStatuses[]?
+      | select(.name == $container)
+      | [$pod, .name, (.image // ""), (.imageID // "")] | @tsv
+    ')
+  if [ -z "$runtime_rows" ]; then
+    err "No non-terminating model-registry container is running"
+    dump_operator_state
+    return 1
+  fi
+  local runtime_checked=0 runtime_mismatch=""
+  while IFS=$'\t' read -r pod container runtime_image runtime_image_id; do
+    [ -n "$pod" ] || continue
+    runtime_checked=$((runtime_checked + 1))
+    if [ -z "$runtime_image_id" ]; then
+      runtime_mismatch+="pod ${pod} container ${container} has no runtime image ID"$'\n'
+      continue
+    fi
+    local runtime_digest
+    runtime_digest=$(normalize_image_digest "$runtime_image_id")
+    if ! grep -Fxq "$runtime_digest" <<< "$loaded_image_digests"; then
+      runtime_mismatch+="pod ${pod} container ${container} runs '${runtime_image:-unknown}' (${runtime_image_id}), not the loaded image digest"$'\n'
+    fi
+  done <<< "$runtime_rows"
+  if [ "$runtime_checked" -eq 0 ] || [ -n "$runtime_mismatch" ]; then
+    err "Model Registry is not running the Kind-loaded artifact:"
+    printf '%s' "$runtime_mismatch"
+    err "Loaded image digests:"
+    printf '%s\n' "$loaded_image_digests" >&2
+    dump_operator_state
+    return 1
+  fi
+  pass "Model Registry runtime image matches the Kind-loaded artifact"
 
   pass "Operator integration validation passed"
 )
