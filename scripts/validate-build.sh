@@ -19,15 +19,10 @@ set -euo pipefail
 #   SERVER_PORT       Host port for the server runtime test (default 18080)
 #   KUBECONFORM_BIN   kubeconform binary (default kubeconform)
 #   KUSTOMIZE_BIN     kustomize binary (default kustomize)
-#   KUBERNETES_VERSION  Kubernetes schema version for kubeconform
 #   KIND_CLUSTER_NAME   Kind cluster name for the operator phase
-#   KIND_NODE_IMAGE     Kind node image (default kindest/node:v1.33.7)
-#   OPERATOR_REPO       model-registry-operator git URL
-#   OPERATOR_REF        model-registry-operator ref (defaults to a pinned commit)
-#   DOWNSTREAM_REPO     red-hat-data-services/model-registry git URL
-#   DOWNSTREAM_REF      pinned downstream commit to inspect
 #   REGISTRY_NAMESPACE  Namespace for the sample ModelRegistry (default default)
 #   KEEP_KIND=1         Keep the Kind cluster alive for debugging
+#   OPERATOR_TIMEOUT    Operator rollout timeout (default 300s)
 #   OPERATOR_SETTLE_SECONDS  Stability window after Available (default 30)
 
 MODE="${1:-all}"
@@ -43,14 +38,41 @@ POSTGRES_IMAGE="${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:16-alpi
 SERVER_PORT="${SERVER_PORT:-18080}"
 KUSTOMIZE_BIN="${KUSTOMIZE_BIN:-kustomize}"
 KUBECONFORM_BIN="${KUBECONFORM_BIN:-kubeconform}"
-KUBERNETES_VERSION="${KUBERNETES_VERSION:-1.33.0}"
-DOWNSTREAM_REPO="${DOWNSTREAM_REPO:-https://github.com/red-hat-data-services/model-registry.git}"
-DOWNSTREAM_REF="${DOWNSTREAM_REF:-c1ef19f7f3294aeb0a38cdc0c1ea83fe69720d53}"
+KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-mr-operator-validation}"
+REGISTRY_NAMESPACE="${REGISTRY_NAMESPACE:-default}"
+KEEP_KIND="${KEEP_KIND:-0}"
+OPERATOR_TIMEOUT="${OPERATOR_TIMEOUT:-300s}"
+OPERATOR_SETTLE_SECONDS="${OPERATOR_SETTLE_SECONDS:-30}"
+
+# Pinned contracts are deliberately not environment-overridable. Bump them in
+# this file so workflow, local runs, and review all use the same values.
+readonly KUBERNETES_VERSION="1.33.0"
+readonly KIND_NODE_IMAGE="kindest/node:v1.33.7@sha256:d26ef333bdb2cbe9862a0f7c3803ecc7b4303d8cea8e814b481b09949d353040"
+readonly OPERATOR_REPO="https://github.com/opendatahub-io/model-registry-operator.git"
+readonly OPERATOR_REF="c7cad77782f7dcec705111cee96c80a3b14c9cab"
+readonly DOWNSTREAM_REPO="https://github.com/red-hat-data-services/model-registry.git"
+readonly DOWNSTREAM_REF="c1ef19f7f3294aeb0a38cdc0c1ea83fe69720d53"
 
 info() { printf 'ℹ️  %s\n' "$*"; }
 pass() { printf '✅ %s\n' "$*"; }
 warn() { printf '⚠️  %s\n' "$*"; }
 err() { printf '❌ %s\n' "$*" >&2; }
+
+print_resolved_config() {
+  printf 'ℹ️  Resolved configuration:\n' >&2
+  printf '   images: server=%s async=%s platform=%s\n' \
+    "$SERVER_IMAGE" "$ASYNC_IMAGE" "$PLATFORM" >&2
+  printf '   tools: kustomize=%s kubeconform=%s kubernetes=%s\n' \
+    "$KUSTOMIZE_BIN" "$KUBECONFORM_BIN" "$KUBERNETES_VERSION" >&2
+  printf '   operator: repo=%s ref=%s node=%s cluster=%s namespace=%s timeout=%s settle=%ss\n' \
+    "$OPERATOR_REPO" "$OPERATOR_REF" "$KIND_NODE_IMAGE" "$KIND_CLUSTER_NAME" \
+    "$REGISTRY_NAMESPACE" "$OPERATOR_TIMEOUT" "$OPERATOR_SETTLE_SECONDS" >&2
+  printf '   downstream: repo=%s ref=%s\n' "$DOWNSTREAM_REPO" "$DOWNSTREAM_REF" >&2
+  printf '   runtime: postgres=%s port=%s keep_kind=%s mode=%s\n' \
+    "$POSTGRES_IMAGE" "$SERVER_PORT" "$KEEP_KIND" "$MODE" >&2
+}
+
+print_resolved_config
 
 STATIC_ISSUES=0
 
@@ -105,8 +127,8 @@ check_konflux_targets() {
 
   while IFS= read -r pr; do
     found=$((found + 1))
-    context=$(awk '/- name: path-context/{getline; sub(/^[[:space:]]*value:[[:space:]]*/, ""); print; exit}' "$pr")
-    dockerfile=$(awk '/- name: dockerfile/{getline; sub(/^[[:space:]]*value:[[:space:]]*/, ""); print; exit}' "$pr")
+    context=$(awk '$0 ~ /^[[:space:]]*-[[:space:]]+name:[[:space:]]*path-context[[:space:]]*$/ {getline; sub(/^[[:space:]]*value:[[:space:]]*/, ""); print; exit}' "$pr")
+    dockerfile=$(awk '$0 ~ /^[[:space:]]*-[[:space:]]+name:[[:space:]]*dockerfile[[:space:]]*$/ {getline; sub(/^[[:space:]]*value:[[:space:]]*/, ""); print; exit}' "$pr")
 
     if [ -z "$context" ] || [ -z "$dockerfile" ]; then
       static_error "$pr: could not parse path-context/dockerfile parameters"
@@ -189,176 +211,7 @@ check_go_manifests() {
 
   local output status
   set +e
-  output=$(python3 - <<'PY'
-import pathlib
-import re
-import sys
-
-root = pathlib.Path(".").resolve()
-errors = 0
-warnings = 0
-checked = 0
-
-
-def parse_requires(text):
-    requires = []
-    in_block = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("require ("):
-            in_block = True
-            continue
-        if in_block and stripped == ")":
-            in_block = False
-            continue
-        if in_block:
-            match = re.match(r"^(\S+)\s+(v\S+)", stripped)
-            if match:
-                requires.append((match.group(1), match.group(2)))
-        elif stripped.startswith("require "):
-            match = re.match(r"^require\s+(\S+)\s+(v\S+)", stripped)
-            if match:
-                requires.append((match.group(1), match.group(2)))
-    return requires
-
-
-def parse_replaces(text):
-    # Go applies `old v1.0.0 => new` only to that exact version, while
-    # `old => new` applies to every version. Keep the optional left version so
-    # the two cases are not conflated.
-    replaces = []
-    in_block = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("replace ("):
-            in_block = True
-            continue
-        if in_block and stripped == ")":
-            in_block = False
-            continue
-        if in_block:
-            parts = stripped.split("=>")
-            if len(parts) == 2:
-                left = parts[0].strip().split()
-                if left:
-                    replaces.append(
-                        (left[0], left[1] if len(left) > 1 else None, parts[1].strip())
-                    )
-        elif stripped.startswith("replace "):
-            parts = stripped.partition("=>")
-            if parts[1]:
-                left = parts[0].replace("replace", "", 1).strip().split()
-                if left:
-                    replaces.append(
-                        (left[0], left[1] if len(left) > 1 else None, parts[2].strip())
-                    )
-    return replaces
-
-
-def replacement_for(replaces, module, version):
-    """Return the replace directive Go applies to module at version, if any."""
-    candidates = [
-        replace
-        for replace in replaces
-        if replace[0] == module and replace[1] in (None, version)
-    ]
-    if not candidates:
-        return None
-    qualified = [replace for replace in candidates if replace[1] is not None]
-    return qualified[-1] if qualified else candidates[-1]
-
-
-for gomod in sorted(root.rglob("go.mod")):
-    if ".git" in gomod.parts:
-        continue
-    checked += 1
-    text = gomod.read_text()
-    module_match = re.search(r"^module\s+(\S+)", text, re.M)
-    if not module_match:
-        print(f"ERROR: {gomod.relative_to(root)}: missing module directive")
-        errors += 1
-        continue
-
-    requires = parse_requires(text)
-    replaces = parse_replaces(text)
-    local_replaces = sorted(
-        {
-            (old, new)
-            for old, _version, new in replaces
-            if new.startswith("./") or new.startswith("../")
-        }
-    )
-
-    external_requires = []
-    for module, version in requires:
-        replaced = replacement_for(replaces, module, version)
-        if replaced is not None:
-            _old, _old_version, new = replaced
-            if new.startswith("./") or new.startswith("../"):
-                continue
-            fields = new.split()
-            if len(fields) == 2:
-                # go.sum records the replacement module's checksum, not the original.
-                module, version = fields
-        external_requires.append((module, version))
-    external_requires = sorted(set(external_requires))
-
-    gosum = gomod.with_name("go.sum")
-    if external_requires:
-        if not gosum.exists():
-            print(
-                f"ERROR: {gomod.relative_to(root)}: external requirements but go.sum is missing"
-            )
-            errors += 1
-        else:
-            sums = gosum.read_text()
-            for module, version in external_requires:
-                pattern = re.compile(
-                    rf"^{re.escape(module)}\s+{re.escape(version)}\s+h1:", re.M
-                )
-                if not pattern.search(sums):
-                    print(
-                        f"ERROR: {gomod.relative_to(root)}: missing go.sum entry for "
-                        f"{module} {version}"
-                    )
-                    errors += 1
-
-    for old, new in local_replaces:
-        target = (gomod.parent / new).resolve()
-        try:
-            target.relative_to(root)
-        except ValueError:
-            print(
-                f"ERROR: {gomod.relative_to(root)}: replace {old} -> {new} "
-                "escapes the repository"
-            )
-            errors += 1
-            continue
-        if not target.exists():
-            print(
-                f"ERROR: {gomod.relative_to(root)}: replace {old} -> {new} "
-                "does not exist"
-            )
-            errors += 1
-
-    for old, old_version, new in replaces:
-        if new.startswith("./") or new.startswith("../"):
-            continue
-        if new.startswith(("http://", "https://", "git@")):
-            qualifier = f" {old_version}" if old_version else ""
-            print(
-                f"WARNING: {gomod.relative_to(root)}: remote replace "
-                f"{old}{qualifier} -> {new}; "
-                "verify hermetic prefetch can resolve it"
-            )
-            warnings += 1
-
-print(
-    f"Checked {checked} go.mod file(s); {errors} error(s), {warnings} warning(s)"
-)
-sys.exit(1 if errors else 0)
-PY
-)
+  output=$(python3 scripts/validate_build_inputs.py go-modules)
   status=$?
   set -e
   printf '%s\n' "$output"
@@ -390,83 +243,7 @@ check_python_manifests() {
 
   local output status
   set +e
-  output=$(python3 - <<'PY'
-import pathlib
-import re
-import sys
-
-requirements = pathlib.Path("jobs/async-upload/requirements.txt")
-lock = pathlib.Path("jobs/async-upload/poetry.lock")
-errors = 0
-warnings = 0
-
-if not lock.exists():
-    print("ERROR: jobs/async-upload/poetry.lock is missing")
-    errors += 1
-
-lines = requirements.read_text().splitlines()
-pins = {}
-for number, line in enumerate(lines, 1):
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        continue
-    if stripped.startswith(("-e ", "--find-links", "--index-url", "--extra-index-url")):
-        print(
-            f"ERROR: {requirements}:{number}: unsupported hermetic pip option: {stripped}"
-        )
-        errors += 1
-        continue
-    if stripped.startswith(("git+", "http://", "https://", "file:")) or " @ " in stripped:
-        print(
-            f"ERROR: {requirements}:{number}: direct/VCS/local reference is not hermetic: "
-            f"{stripped}"
-        )
-        errors += 1
-        continue
-
-    match = re.match(r"^([A-Za-z0-9_.-]+)==([^ ;]+)(?:\s*;.*)?$", stripped)
-    if not match:
-        print(
-            f"ERROR: {requirements}:{number}: dependency is not exactly pinned: {stripped}"
-        )
-        errors += 1
-        continue
-
-    name = match.group(1).lower().replace("_", "-")
-    version = match.group(2)
-    if name in pins and pins[name] != version:
-        print(
-            f"ERROR: {requirements}:{number}: conflicting pins for {name}: "
-            f"{pins[name]} and {version}"
-        )
-        errors += 1
-    pins[name] = version
-
-if lock.exists():
-    lock_versions = {}
-    for block in re.split(r"^\[\[package\]\]\s*$", lock.read_text(), flags=re.M)[1:]:
-        name_match = re.search(r'^name = "([^"]+)"', block, re.M)
-        version_match = re.search(r'^version = "([^"]+)"', block, re.M)
-        if name_match and version_match:
-            lock_versions[name_match.group(1).lower().replace("_", "-")] = (
-                version_match.group(1)
-            )
-
-    for name, version in pins.items():
-        if name not in lock_versions:
-            print(f"ERROR: {requirements}: {name} is not present in poetry.lock")
-            errors += 1
-        elif lock_versions[name] != version:
-            print(
-                f"ERROR: {requirements}: {name}=={version} does not match "
-                f"poetry.lock version {lock_versions[name]}"
-            )
-            errors += 1
-
-print(f"Checked {len(pins)} pinned Python requirement(s); {errors} error(s), {warnings} warning(s)")
-sys.exit(1 if errors else 0)
-PY
-)
+  output=$(python3 scripts/validate_build_inputs.py python-requirements)
   status=$?
   set -e
   printf '%s\n' "$output"
@@ -526,108 +303,7 @@ check_go_replace_copies() {
 
   local output status
   set +e
-  output=$(python3 - <<'PY'
-import fnmatch
-import json
-import os
-import pathlib
-import re
-import shlex
-import sys
-
-root = pathlib.Path(".").resolve()
-gomod = pathlib.Path("go.mod")
-dockerfile = pathlib.Path("Dockerfile")
-errors = 0
-checked = 0
-
-if not gomod.exists() or not dockerfile.exists():
-    print("ERROR: root go.mod or Dockerfile is missing")
-    sys.exit(1)
-
-
-def parse_replaces(text):
-    replaces = []
-    in_block = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("replace ("):
-            in_block = True
-            continue
-        if in_block and stripped == ")":
-            in_block = False
-            continue
-        if in_block:
-            parts = stripped.split("=>")
-            if len(parts) == 2:
-                left = parts[0].strip().split()
-                if left:
-                    replaces.append((left[0], parts[1].strip()))
-        elif stripped.startswith("replace "):
-            parts = stripped.partition("=>")
-            if parts[1]:
-                left = parts[0].replace("replace", "", 1).strip().split()
-                if left:
-                    replaces.append((left[0], parts[2].strip()))
-    return replaces
-
-
-local_replaces = [
-    (old, new)
-    for old, new in parse_replaces(gomod.read_text())
-    if new.startswith("./") or new.startswith("../")
-]
-
-copies = []
-for line in dockerfile.read_text().splitlines():
-    stripped = line.strip()
-    if not stripped.upper().startswith("COPY "):
-        continue
-    rest = stripped[5:].strip()
-    if rest.startswith("--from="):
-        continue
-    if rest.startswith("["):
-        try:
-            tokens = json.loads(rest)
-        except json.JSONDecodeError:
-            tokens = shlex.split(rest)
-    else:
-        tokens = shlex.split(rest)
-    tokens = [token for token in tokens if not token.startswith("--")]
-    if len(tokens) >= 2:
-        copies.extend(tokens[:-1])
-
-
-def covers(source, target):
-    source = os.path.normpath(source)
-    target = os.path.normpath(target)
-    if source == ".":
-        return True
-    if source == target:
-        return True
-    if target.startswith(source.rstrip("/") + "/"):
-        return True
-    if "*" in source and fnmatch.fnmatch(target, source):
-        return True
-    return False
-
-
-for old, new in local_replaces:
-    target = os.path.normpath(new)
-    checked += 1
-    if not any(covers(source, target) for source in copies):
-        print(
-            f"ERROR: Dockerfile does not COPY local replace target {target} "
-            f"(required by {old})"
-        )
-        errors += 1
-    else:
-        print(f"OK: Dockerfile COPY covers local replace target {target}")
-
-print(f"Checked {checked} local replace target(s); {errors} error(s)")
-sys.exit(1 if errors else 0)
-PY
-)
+  output=$(python3 scripts/validate_build_inputs.py dockerfile-copies)
   status=$?
   set -e
   printf '%s\n' "$output"
@@ -977,7 +653,7 @@ validate_server() (
   require_cmd docker
   require_cmd curl
   require_cmd jq
-  validate_static || return 1
+  validate_static
 
   info "Building server image $SERVER_IMAGE for $PLATFORM..."
   docker build --platform "$PLATFORM" --tag "$SERVER_IMAGE" -f Dockerfile .
@@ -1107,7 +783,7 @@ validate_server() (
 
 validate_async_upload() {
   require_cmd docker
-  validate_static || return 1
+  validate_static
 
   info "Building async-upload image $ASYNC_IMAGE for $PLATFORM..."
   docker build --platform "$PLATFORM" --tag "$ASYNC_IMAGE" \
@@ -1163,15 +839,15 @@ validate_operator() (
   require_cmd kubectl
   require_cmd jq
 
-  local cluster="${KIND_CLUSTER_NAME:-mr-operator-validation}"
-  local node_image="${KIND_NODE_IMAGE:-kindest/node:v1.33.7}"
-  local operator_repo="${OPERATOR_REPO:-https://github.com/opendatahub-io/model-registry-operator.git}"
-  local operator_ref="${OPERATOR_REF:-c7cad77782f7dcec705111cee96c80a3b14c9cab}"
+  local cluster="$KIND_CLUSTER_NAME"
+  local node_image="$KIND_NODE_IMAGE"
+  local operator_repo="$OPERATOR_REPO"
+  local operator_ref="$OPERATOR_REF"
   local operator_ns="model-registry-operator-system"
   local operator_deploy="model-registry-operator-controller-manager"
-  local registry_ns="${REGISTRY_NAMESPACE:-default}"
+  local registry_ns="$REGISTRY_NAMESPACE"
   local registry="modelregistry-sample"
-  local timeout="${OPERATOR_TIMEOUT:-300s}"
+  local timeout="$OPERATOR_TIMEOUT"
   local context="kind-$cluster"
   local created_cluster=false
 
@@ -1192,7 +868,7 @@ validate_operator() (
   }
 
   cleanup_operator() {
-    if [ "${KEEP_KIND:-0}" = "1" ]; then
+    if [ "$KEEP_KIND" = "1" ]; then
       info "Keeping Kind cluster $cluster (KEEP_KIND=1)"
       return
     fi
@@ -1381,7 +1057,7 @@ validate_operator() (
       2>/dev/null
   }
 
-  local restarts_before restarts_after settle="${OPERATOR_SETTLE_SECONDS:-30}"
+  local restarts_before restarts_after settle="$OPERATOR_SETTLE_SECONDS"
   restarts_before=$(restart_snapshot)
   if [ -z "$restarts_before" ]; then
     err "No model-registry pods found in namespace $registry_ns"

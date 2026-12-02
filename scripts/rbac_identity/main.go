@@ -15,7 +15,8 @@ import (
 type resource struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
-		Name string `yaml:"name"`
+		Name      string `yaml:"name"`
+		Namespace string `yaml:"namespace"`
 	} `yaml:"metadata"`
 	Subjects []struct {
 		Kind      string `yaml:"kind"`
@@ -29,6 +30,15 @@ type resource struct {
 			} `yaml:"spec"`
 		} `yaml:"template"`
 	} `yaml:"spec"`
+}
+
+const defaultNamespace = "default"
+
+func namespacedName(namespace, name string) string {
+	if namespace == "" {
+		namespace = defaultNamespace
+	}
+	return namespace + "/" + name
 }
 
 func main() {
@@ -111,7 +121,7 @@ func check(path string, resources []resource, requireOwned bool) bool {
 	serviceAccounts := map[string]struct{}{}
 	for _, item := range resources {
 		if item.Kind == "ServiceAccount" && item.Metadata.Name != "" {
-			serviceAccounts[item.Metadata.Name] = struct{}{}
+			serviceAccounts[namespacedName(item.Metadata.Namespace, item.Metadata.Name)] = struct{}{}
 		}
 	}
 	// A partial overlay can legitimately reference accounts created by the
@@ -129,11 +139,12 @@ func check(path string, resources []resource, requireOwned bool) bool {
 				if subject.Kind != "ServiceAccount" {
 					continue
 				}
-				if _, ok := serviceAccounts[subject.Name]; ok {
+				account := namespacedName(subject.Namespace, subject.Name)
+				if _, ok := serviceAccounts[account]; ok {
 					continue
 				}
-				fmt.Fprintf(os.Stderr, "%s: %s/%s binds ServiceAccount %s/%s, which the render does not create\n",
-					filepath.Base(path), item.Kind, item.Metadata.Name, subject.Namespace, subject.Name)
+				fmt.Fprintf(os.Stderr, "%s: %s/%s binds ServiceAccount %s, which the render does not create\n",
+					filepath.Base(path), item.Kind, item.Metadata.Name, account)
 				failed = true
 			}
 		case "Deployment", "StatefulSet", "DaemonSet":
@@ -141,11 +152,12 @@ func check(path string, resources []resource, requireOwned bool) bool {
 			if name == "" {
 				continue
 			}
-			if _, ok := serviceAccounts[name]; ok {
+			account := namespacedName(item.Metadata.Namespace, name)
+			if _, ok := serviceAccounts[account]; ok {
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "%s: %s/%s runs as ServiceAccount %s, which the render does not create\n",
-				filepath.Base(path), item.Kind, item.Metadata.Name, name)
+				filepath.Base(path), item.Kind, item.Metadata.Name, account)
 			failed = true
 		}
 	}

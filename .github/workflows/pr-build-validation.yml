@@ -31,19 +31,13 @@ env:
   SIM_KUSTOMIZE_SHA256: 'ea375e7372f9aa029129d4b2d16c66b7750b7f1213c4f66f910d981c895818d8'
   SIM_KUBECONFORM_VERSION: '0.7.0'
   SIM_KUBECONFORM_SHA256: 'c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3'
-  # kubeconform publishes schemas per minor version, so 1.33.0 covers the
-  # 1.33.x node image pinned below.
-  SIM_KUBERNETES_VERSION: '1.33.0'
-  DOWNSTREAM_REPO: https://github.com/red-hat-data-services/model-registry.git
-  DOWNSTREAM_REF: c1ef19f7f3294aeb0a38cdc0c1ea83fe69720d53
-  PLATFORM: linux/amd64
   SERVER_IMAGE: quay.io/opendatahub/model-registry:pr-${{ github.sha }}
   ASYNC_IMAGE: quay.io/opendatahub/model-registry-job-async-upload:pr-${{ github.sha }}
 
 jobs:
   check-skip:
     name: Check Skip Condition
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     outputs:
@@ -101,7 +95,7 @@ jobs:
 
   hermetic-preflight:
     name: 'Hermetic Build Preflight'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -134,7 +128,7 @@ jobs:
 
   static-validation:
     name: Static Validation Checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -161,6 +155,11 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      - name: Test build-input validators
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/tests -p 'test_validate_build_inputs.py'
+
       - name: Validate build inputs
         run: |
           set -euo pipefail
@@ -173,7 +172,7 @@ jobs:
 
   server-image:
     name: Build and Validate Server Image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
       contents: read
@@ -226,7 +225,7 @@ jobs:
 
   async-upload-image:
     name: Build and Validate Async Upload Image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -266,7 +265,7 @@ jobs:
   # the image runs; this proves the operator can actually ship it.
   operator-integration:
     name: 'Operator Integration (KinD)'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -310,7 +309,7 @@ jobs:
 
   manifest-validation:
     name: Validate Manifests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -356,15 +355,13 @@ jobs:
           kubeconform -v
 
       - name: Validate kustomize builds and schemas
-        env:
-          KUBERNETES_VERSION: ${{ env.SIM_KUBERNETES_VERSION }}
         run: |
           set -euo pipefail
           ./scripts/validate-build.sh manifests
 
   downstream-variant:
     name: Downstream Variant Contract
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -385,7 +382,7 @@ jobs:
   # jobs are implementation details and may be rerun independently.
   summary:
     name: Build Validation Summary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
     needs:

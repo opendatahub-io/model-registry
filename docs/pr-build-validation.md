@@ -33,6 +33,7 @@ The `Downstream Variant Contract` job fetches the pinned commit `DOWNSTREAM_REF`
 ### Static Validation Checks
 
 - Parses every Konflux pull-request PipelineRun and verifies that its `path-context` and `dockerfile` point at a real file.
+- Runs the unit tests for the Go module, Python requirements, and Dockerfile `COPY` validators in `scripts/validate_build_inputs.py`.
 - Checks every `go.mod` for a matching `go.sum` when external modules are required, verifies required `go.sum` entries, and checks that local `replace` targets exist and stay inside the repository.
 - Runs `go mod download` and `go mod verify` for the root module used by the Konflux server build.
 - Checks that `jobs/async-upload/requirements.txt` uses exact `==` pins, has no VCS/local/URL dependencies, and matches `poetry.lock`.
@@ -71,7 +72,7 @@ This is the layer container checks cannot reach: CRD installation, RBAC, image w
 ### Validate Manifests
 
 - Renders every kustomization under `manifests/` with kustomize.
-- Checks that every ServiceAccount referenced by a RoleBinding, ClusterRoleBinding, Deployment, StatefulSet, or DaemonSet is created by the same rendered overlay.
+- Checks that every ServiceAccount referenced by a RoleBinding, ClusterRoleBinding, Deployment, StatefulSet, or DaemonSet is created by the same rendered overlay in the same namespace.
 - Runs kubeconform in strict mode against Kubernetes 1.33 schemas.
 - Fails on invalid resources and on built-in kinds that were skipped for a missing schema, which catches `Deploymnet`-style typos that `-ignore-missing-schemas` would otherwise hide.
 - Reports CRD-backed kinds that are expected to skip (for example `ServiceMonitor`, `ClusterStorageContainer`, Istio resources).
@@ -120,11 +121,13 @@ SERVER_IMAGE=localhost/model-registry:dev ./scripts/validate-build.sh server
 ASYNC_IMAGE=localhost/model-registry-job-async-upload:dev ./scripts/validate-build.sh async-upload
 SERVER_PORT=28080 ./scripts/validate-build.sh server
 KEEP_KIND=1 ./scripts/validate-build.sh operator
-OPERATOR_REF=<sha> OPERATOR_REPO=<git-url> ./scripts/validate-build.sh operator
-DOWNSTREAM_REF=<sha> DOWNSTREAM_REPO=<git-url> ./scripts/validate-build.sh downstream
 KUSTOMIZE_BIN=/path/to/kustomize KUBECONFORM_BIN=/path/to/kubeconform \
   ./scripts/validate-build.sh manifests
 ```
+
+The Kubernetes schema version, Kind node image digest, operator revision, and downstream revision are readonly constants in `scripts/validate-build.sh`; they are not environment-overridable so that CI and local runs validate the same contracts. Bump them in that file as a reviewed change. The script prints the resolved values at startup, making any mistaken development override visible in the first log lines.
+
+Every workflow job runs on `ubuntu-26.04`, so a `ubuntu-latest` image rollout cannot silently change the Python, Docker, or Git versions under validation.
 
 The workflow installs kustomize and kubeconform after checking their published SHA-256 digests. Locally, kustomize is required for the `manifests` check; the RBAC identity check also requires Go. If kubeconform or `jq` is missing, schema validation is skipped with a warning. Kubeconform downloads schemas on first use.
 

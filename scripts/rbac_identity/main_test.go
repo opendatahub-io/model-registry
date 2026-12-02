@@ -19,6 +19,7 @@ func TestDecodeAndCheck(t *testing.T) {
 kind: ServiceAccount
 metadata:
   name: model-registry
+  namespace: system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -33,6 +34,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: controller
+  namespace: system
 spec:
   template:
     spec:
@@ -46,6 +48,7 @@ spec:
 kind: ServiceAccount
 metadata:
   name: model-registry
+  namespace: system
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -64,11 +67,13 @@ subjects:
 kind: ServiceAccount
 metadata:
   name: model-registry
+  namespace: system
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: controller
+  namespace: system
 spec:
   template:
     spec:
@@ -110,6 +115,71 @@ spec:
 `,
 			requireOwned: true,
 			want:         false,
+		},
+		{
+			name: "binding must use the same namespace as the service account",
+			manifest: `apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-registry
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: read
+subjects:
+  - kind: ServiceAccount
+    name: model-registry
+    namespace: other
+`,
+			want: false,
+		},
+		{
+			name: "workload must use the service account in its own namespace",
+			manifest: `apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-registry
+  namespace: system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller
+  namespace: other
+spec:
+  template:
+    spec:
+      serviceAccountName: model-registry
+`,
+			want: false,
+		},
+		{
+			name: "empty namespaces mean the default namespace",
+			manifest: `apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: model-registry
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: read
+subjects:
+  - kind: ServiceAccount
+    name: model-registry
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller
+spec:
+  template:
+    spec:
+      serviceAccountName: model-registry
+`,
+			want: true,
 		},
 	}
 
