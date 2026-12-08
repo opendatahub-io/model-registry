@@ -81,6 +81,10 @@ catalog_openapi/docs/ModelPreviewResult.md
 catalog_openapi/docs/OrderByField.md
 catalog_openapi/docs/PreviewCatalogSourceResponse.md
 catalog_openapi/docs/ResourceTier.md
+catalog_openapi/docs/SecurityScan.md
+catalog_openapi/docs/SecurityScanList.md
+catalog_openapi/docs/SecurityScanMetric.md
+catalog_openapi/docs/SecurityScanSubject.md
 catalog_openapi/docs/ServingConfig.md
 catalog_openapi/docs/ServingRuntime.md
 catalog_openapi/docs/ServingRuntimeCapabilities.md
@@ -171,6 +175,10 @@ catalog_openapi/models/model_preview_result.py
 catalog_openapi/models/order_by_field.py
 catalog_openapi/models/preview_catalog_source_response.py
 catalog_openapi/models/resource_tier.py
+catalog_openapi/models/security_scan.py
+catalog_openapi/models/security_scan_list.py
+catalog_openapi/models/security_scan_metric.py
+catalog_openapi/models/security_scan_subject.py
 catalog_openapi/models/serving_config.py
 catalog_openapi/models/serving_runtime.py
 catalog_openapi/models/serving_runtime_capabilities.py
@@ -262,6 +270,10 @@ catalog_openapi/test/test_model_preview_result.py
 catalog_openapi/test/test_order_by_field.py
 catalog_openapi/test/test_preview_catalog_source_response.py
 catalog_openapi/test/test_resource_tier.py
+catalog_openapi/test/test_security_scan.py
+catalog_openapi/test/test_security_scan_list.py
+catalog_openapi/test/test_security_scan_metric.py
+catalog_openapi/test/test_security_scan_subject.py
 catalog_openapi/test/test_serving_config.py
 catalog_openapi/test/test_serving_runtime.py
 catalog_openapi/test/test_serving_runtime_capabilities.py

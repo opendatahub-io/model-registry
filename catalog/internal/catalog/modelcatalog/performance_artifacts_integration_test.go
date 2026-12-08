@@ -2,6 +2,9 @@ package modelcatalog
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog/models"
@@ -760,4 +763,180 @@ func TestIntegration_ConfigurableProperties(t *testing.T) {
 		}
 		assert.LessOrEqual(t, dedupCount, 1, "With recommendations=true, should deduplicate similar configs")
 	})
+}
+
+// setupLoaderTestDB creates a Postgres-backed repository pair for loader tests.
+func setupLoaderTestDB(t *testing.T) (models.CatalogModelRepository, models.CatalogMetricsArtifactRepository, int32, int32) {
+	t.Helper()
+	db, cleanup := testutils.SetupPostgresWithMigrations(t, testhelpers.MustDatastoreSpec(t))
+	t.Cleanup(cleanup)
+	modelTypeID := testhelpers.GetCatalogModelTypeIDForDBTest(t, db)
+	metricsArtifactTypeID := testhelpers.GetCatalogMetricsArtifactTypeIDForDBTest(t, db)
+	return modelservice.NewCatalogModelRepository(db, modelTypeID),
+		modelservice.NewCatalogMetricsArtifactRepository(db, metricsArtifactTypeID),
+		modelTypeID, metricsArtifactTypeID
+}
+
+// writeModelDir writes metadata.json, security-scans.json, and performance.ndjson
+// for one model into a fresh temp directory, mirroring the on-disk layout the
+// PerformanceMetricsLoader consumes.
+func writeModelDir(t *testing.T, modelID string, scansJSON, performanceNDJSON string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"id": "`+modelID+`"}`), 0o644))
+	if scansJSON != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "security-scans.json"), []byte(scansJSON), 0o644))
+	}
+	if performanceNDJSON != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "performance.ndjson"), []byte(performanceNDJSON), 0o644))
+	}
+	return dir
+}
+
+// scanReportJSON builds a security-scans.json report for modelID with the given
+// scan result entries.
+func scanReportJSON(modelID string, results ...string) string {
+	return `{"schema_version": 1, "model_id": "` + modelID + `", "scan_results": [` + strings.Join(results, ",") + `]}`
+}
+
+func scanResultJSON(scanner, variant, subjectID string) string {
+	variantJSON := "null"
+	if variant != "" {
+		variantJSON = `"` + variant + `"`
+	}
+	return `{"scanner": "` + scanner + `", "variant": ` + variantJSON + `, "status": "completed",
+		"scanned_at": "2026-12-08T10:00:00Z", "summary": "done",
+		"subject": {"kind": "model", "id": "` + subjectID + `", "label": "manifest"},
+		"metrics": [{"label": "critical", "value": 1, "lower_is_better": true}]}`
+}
+
+// countModelArtifacts returns the number of stored metrics artifacts for a model.
+func countModelArtifacts(t *testing.T, repo models.CatalogMetricsArtifactRepository, modelID int32) int {
+	t.Helper()
+	list, err := repo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &modelID})
+	require.NoError(t, err)
+	return int(list.Size)
+}
+
+// countModelArtifactsByType returns how many stored artifacts for a model have
+// the given metrics type.
+func countModelArtifactsByType(t *testing.T, repo models.CatalogMetricsArtifactRepository, modelID int32, metricsType models.MetricsType) int {
+	t.Helper()
+	list, err := repo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &modelID})
+	require.NoError(t, err)
+	count := 0
+	for _, artifact := range list.Items {
+		if artifact.GetAttributes() != nil && artifact.GetAttributes().MetricsType == metricsType {
+			count++
+		}
+	}
+	return count
+}
+
+// loaderPerformanceNDJSON builds a one-record performance.ndjson; record IDs
+// must be globally unique because the shared test database enforces unique
+// artifact external IDs.
+func loaderPerformanceNDJSON(recordID, modelID string) string {
+	return `{"id": "` + recordID + `", "model_id": "` + modelID + `", "requests_per_second": 4.0}
+`
+}
+
+// saveLoaderModel creates a catalog model with a source-namespaced stored name.
+func saveLoaderModel(t *testing.T, repo models.CatalogModelRepository, modelTypeID int32, namespacedName, source string) int32 {
+	t.Helper()
+	parent, err := repo.Save(&models.CatalogModelImpl{
+		TypeID: new(modelTypeID),
+		Attributes: &models.CatalogModelAttributes{
+			Name: new(namespacedName), ExternalID: new(namespacedName + "-ext"),
+		},
+		Properties: &[]dbmodels.Properties{{Name: "source_id", StringValue: new(source)}},
+	})
+	require.NoError(t, err)
+	return *parent.GetID()
+}
+
+// TestIntegration_SecurityScanLoaderSourceScopedIdentities verifies through the
+// real loader path that identical scan reports imported for models in different
+// sources produce distinct, non-colliding artifacts.
+func TestIntegration_SecurityScanLoaderSourceScopedIdentities(t *testing.T) {
+	modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID := setupLoaderTestDB(t)
+
+	const modelID = "org/scan-idmodel"
+	// The same report content is written for both sources.
+	report := scanReportJSON(modelID,
+		scanResultJSON("clairscan", "x86_64", "sha256:abc123"),
+		scanResultJSON("picklescan", "", "sha256:def456"))
+	dirA := writeModelDir(t, modelID, report, loaderPerformanceNDJSON("perf-scanid-a", modelID))
+	dirB := writeModelDir(t, modelID, report, loaderPerformanceNDJSON("perf-scanid-b", modelID))
+
+	parentIDs := map[string]int32{
+		"scanid-source-a": saveLoaderModel(t, modelRepo, modelTypeID, "scanid-source-a:"+modelID, "scanid-source-a"),
+		"scanid-source-b": saveLoaderModel(t, modelRepo, modelTypeID, "scanid-source-b:"+modelID, "scanid-source-b"),
+	}
+
+	for _, tc := range []struct{ source, dir string }{
+		{"scanid-source-a", dirA}, {"scanid-source-b", dirB},
+	} {
+		created, err := processModelDirectory(tc.dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, tc.source+":"+modelID)
+		require.NoError(t, err)
+		assert.Equal(t, 3, created, "%s: expected 2 scans + 1 performance artifact", tc.source)
+	}
+
+	// Both parents retain their scans and their other metrics.
+	for source, parentID := range parentIDs {
+		assert.Equal(t, 2, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypeSecurityScanReports), "%s scans", source)
+		assert.Equal(t, 1, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypePerformance), "%s performance", source)
+	}
+
+	// Re-running the import must not create duplicates.
+	for _, tc := range []struct{ source, dir string }{
+		{"scanid-source-a", dirA}, {"scanid-source-b", dirB},
+	} {
+		created, err := processModelDirectory(tc.dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, tc.source+":"+modelID)
+		require.NoError(t, err)
+		assert.Equal(t, 0, created, "%s: reimport should insert nothing", tc.source)
+	}
+	for source, parentID := range parentIDs {
+		assert.Equal(t, 3, countModelArtifacts(t, metricsRepo, parentID), "%s total after reimport", source)
+	}
+
+	// The reported collision pair (variant "linux"/subject "x-y" vs variant
+	// "linux-x"/subject "y", same scanner) must persist as two distinct rows.
+	collisionReport := scanReportJSON(modelID,
+		scanResultJSON("clairscan", "linux", "x-y"),
+		scanResultJSON("clairscan", "linux-x", "y"))
+	dirC := writeModelDir(t, modelID, collisionReport, "")
+	parentID := saveLoaderModel(t, modelRepo, modelTypeID, "scanid-source-c:"+modelID, "scanid-source-c")
+
+	created, err := processModelDirectory(dirC, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, "scanid-source-c:"+modelID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, created, "collision pair must produce two scan artifacts")
+	assert.Equal(t, 2, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypeSecurityScanReports))
+}
+
+// TestIntegration_SecurityScanLoaderRejectsUnsupportedMetricValues verifies that
+// a scan report containing an unsupported metric value is skipped entirely while
+// other metrics files for the same model still import.
+func TestIntegration_SecurityScanLoaderRejectsUnsupportedMetricValues(t *testing.T) {
+	modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID := setupLoaderTestDB(t)
+
+	const modelID = "org/scan-rejectmodel"
+	// Second scan result carries a boolean metric value, which validation rejects.
+	invalidReport := `{"schema_version": 1, "model_id": "` + modelID + `", "scan_results": [` +
+		scanResultJSON("clairscan", "x86_64", "sha256:abc123") + `,` +
+		`{"scanner": "picklescan", "variant": null, "status": "completed",
+		"scanned_at": "2026-12-08T10:00:00Z", "summary": "done",
+		"subject": {"kind": "artifact", "id": "sha256:def456", "label": "artifact"},
+		"metrics": [{"label": "bad", "value": true, "lower_is_better": null}]}]}`
+	dir := writeModelDir(t, modelID, invalidReport, loaderPerformanceNDJSON("perf-scanrej-1", modelID))
+
+	namespacedName := "scanrej-source:" + modelID
+	parentID := saveLoaderModel(t, modelRepo, modelTypeID, namespacedName, "scanrej-source")
+
+	created, err := processModelDirectory(dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, namespacedName)
+	require.NoError(t, err, "a rejected scan report must not fail the model's batch")
+	assert.Equal(t, 1, created, "only the performance artifact should be inserted")
+
+	assert.Equal(t, 0, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypeSecurityScanReports))
+	assert.Equal(t, 1, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypePerformance))
 }

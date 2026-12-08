@@ -101,6 +101,12 @@ func (c *ModelCatalogServiceAPIController) Routes() Routes {
 			"/api/model_catalog/v1/sources/{source_id}/models/{model_name}/artifacts/performance",
 			c.GetAllModelPerformanceArtifacts,
 		},
+		"GetAllModelSecurityScanArtifacts": Route{
+			"GetAllModelSecurityScanArtifacts",
+			strings.ToUpper("Get"),
+			"/api/model_catalog/v1/sources/{source_id}/models/{model_name}/artifacts/security_scans",
+			c.GetAllModelSecurityScanArtifacts,
+		},
 		"GetSourceStatus": Route{
 			"GetSourceStatus",
 			strings.ToUpper("Get"),
@@ -166,6 +172,12 @@ func (c *ModelCatalogServiceAPIController) OrderedRoutes() []Route {
 			strings.ToUpper("Get"),
 			"/api/model_catalog/v1/sources/{source_id}/models/{model_name}/artifacts/performance",
 			c.GetAllModelPerformanceArtifacts,
+		},
+		Route{
+			"GetAllModelSecurityScanArtifacts",
+			strings.ToUpper("Get"),
+			"/api/model_catalog/v1/sources/{source_id}/models/{model_name}/artifacts/security_scans",
+			c.GetAllModelSecurityScanArtifacts,
 		},
 		Route{
 			"GetSourceStatus",
@@ -525,6 +537,14 @@ func (c *ModelCatalogServiceAPIController) GetModel(w http.ResponseWriter, r *ht
 		c.GetAllModelPerformanceArtifacts(w, r)
 		return
 	}
+
+	// Same for /artifacts/security_scans requests to getAllModelSecurityScanArtifacts
+	if strings.HasSuffix(r.URL.Path, "/artifacts/security_scans") {
+		modelName := strings.TrimSuffix(modelNameParam, "/artifacts/security_scans")
+		chi.RouteContext(r.Context()).URLParams.Add("model_name", modelName)
+		c.GetAllModelSecurityScanArtifacts(w, r)
+		return
+	}
 	result, err := c.service.GetModel(r.Context(), sourceIdParam, modelNameParam)
 	// If an error occurred, encode the error with the status code
 	if err != nil {
@@ -729,6 +749,68 @@ func (c *ModelCatalogServiceAPIController) GetAllModelPerformanceArtifacts(w htt
 	} else {
 	}
 	result, err := c.service.GetAllModelPerformanceArtifacts(r.Context(), sourceIdParam, modelNameParam, targetRPSParam, recommendationsParam, rpsPropertyParam, latencyPropertyParam, hardwareCountPropertyParam, hardwareTypePropertyParam, filterQueryParam, pageSizeParam, orderByParam, sortOrderParam, nextPageTokenParam)
+	// If an error occurred, encode the error with the status code
+	if err != nil {
+		c.errorHandler(w, r, err, &result)
+		return
+	}
+	// If no error, encode the body and the result code
+	_ = EncodeJSONResponse(result.Body, &result.Code, w)
+}
+
+// GetAllModelSecurityScanArtifacts - List security scan artifacts for a model.
+func (c *ModelCatalogServiceAPIController) GetAllModelSecurityScanArtifacts(w http.ResponseWriter, r *http.Request) {
+	query, err := parseQuery(r.URL.RawQuery)
+	if err != nil {
+		c.errorHandler(w, r, &ParsingError{Err: err}, nil)
+		return
+	}
+	sourceIdParam := chi.URLParam(r, "source_id")
+	if sourceIdParam == "" {
+		c.errorHandler(w, r, &RequiredError{"source_id"}, nil)
+		return
+	}
+	modelNameParam := chi.URLParam(r, "model_name")
+	if modelNameParam == "" {
+		c.errorHandler(w, r, &RequiredError{"model_name"}, nil)
+		return
+	}
+	var filterQueryParam string
+	if query.Has("filterQuery") {
+		param := query.Get("filterQuery")
+
+		filterQueryParam = param
+	} else {
+	}
+	var pageSizeParam string
+	if query.Has("pageSize") {
+		param := query.Get("pageSize")
+
+		pageSizeParam = param
+	} else {
+	}
+	var orderByParam string
+	if query.Has("orderBy") {
+		param := query.Get("orderBy")
+
+		orderByParam = param
+	} else {
+	}
+	var sortOrderParam model.SortOrder
+	if query.Has("sortOrder") {
+		param := model.SortOrder(query.Get("sortOrder"))
+
+		sortOrderParam = param
+	} else {
+	}
+	var nextPageTokenParam string
+	if query.Has("nextPageToken") {
+		param := query.Get("nextPageToken")
+
+		nextPageTokenParam = param
+	} else {
+	}
+	result, err := c.service.GetAllModelSecurityScanArtifacts(r.Context(), sourceIdParam, modelNameParam, filterQueryParam, pageSizeParam, orderByParam, sortOrderParam, nextPageTokenParam)
 	// If an error occurred, encode the error with the status code
 	if err != nil {
 		c.errorHandler(w, r, err, &result)

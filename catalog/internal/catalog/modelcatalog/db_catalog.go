@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,8 +173,10 @@ func (d *dbCatalogImpl) GetArtifacts(ctx context.Context, modelName string, sour
 	}
 
 	artifactsList, err := d.catalogArtifactRepository.List(sharedmodels.CatalogArtifactListOptions{
-		ParentResourceID:    &parentResourceID32,
-		ArtifactTypesFilter: params.ArtifactTypesFilter,
+		ParentResourceID:     &parentResourceID32,
+		ArtifactTypesFilter:  params.ArtifactTypesFilter,
+		MetricsTypesFilter:   params.MetricsTypesFilter,
+		ExcludedMetricsTypes: params.ExcludedMetricsTypes,
 		Pagination: mrmodels.Pagination{
 			FilterQuery:   filterQueryPtr,
 			PageSize:      &pageSize,
@@ -545,6 +548,21 @@ func mapToMetricsArtifact(a models.CatalogMetricsArtifact, metricsType string) (
 		}
 
 		catalogCustomProps := convertMetadataValueMap(customPropsMap)
+
+		if metricsType == string(models.MetricsTypeSecurityScanReports) {
+			for _, prop := range *a.GetCustomProperties() {
+				if prop.Name == "metrics" && prop.ByteValue != nil {
+					// Scan metrics are stored as raw JSON, so encode those bytes directly.
+					catalogCustomProps[prop.Name] = apimodels.MetadataValue{
+						MetadataStructValue: &apimodels.MetadataStructValue{
+							MetadataType: "MetadataStructValue",
+							StructValue:  base64.StdEncoding.EncodeToString(*prop.ByteValue),
+						},
+					}
+				}
+			}
+		}
+
 		catalogMetricsArtifact.CustomProperties = catalogCustomProps
 
 	}

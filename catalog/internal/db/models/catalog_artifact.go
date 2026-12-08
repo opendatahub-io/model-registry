@@ -10,11 +10,13 @@ import (
 
 type CatalogArtifactListOptions struct {
 	models.Pagination
-	Name                *string
-	ExternalID          *string
-	ParentResourceID    *int32
-	ArtifactType        *string
-	ArtifactTypesFilter []string
+	Name                 *string
+	ExternalID           *string
+	ParentResourceID     *int32
+	ArtifactType         *string
+	ArtifactTypesFilter  []string
+	MetricsTypesFilter   []string
+	ExcludedMetricsTypes []string
 }
 
 // GetRestEntityType implements the FilterApplier interface

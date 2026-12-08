@@ -16,6 +16,7 @@ import (
 	"github.com/kubeflow/hub/catalog/internal/catalog/basecatalog"
 	"github.com/kubeflow/hub/catalog/internal/catalog/mcpcatalog"
 	"github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog"
+	modelcatalogmodels "github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog/models"
 	"github.com/kubeflow/hub/catalog/internal/db/models"
 	model "github.com/kubeflow/hub/catalog/pkg/openapi"
 	mrmodels "github.com/kubeflow/hub/internal/platform/db/entity"
@@ -99,12 +100,13 @@ func (m *ModelCatalogServiceAPIService) GetAllModelArtifacts(ctx context.Context
 	}
 
 	artifacts, err := m.provider.GetArtifacts(ctx, modelName, sourceID, catalog.ListArtifactsParams{
-		FilterQuery:         filterQuery,
-		ArtifactTypesFilter: artifactTypesFilter,
-		PageSize:            pageSizeInt,
-		OrderBy:             orderBy,
-		SortOrder:           sortOrder,
-		NextPageToken:       &nextPageToken,
+		FilterQuery:          filterQuery,
+		ArtifactTypesFilter:  artifactTypesFilter,
+		ExcludedMetricsTypes: []string{string(modelcatalogmodels.MetricsTypeSecurityScanReports)},
+		PageSize:             pageSizeInt,
+		OrderBy:              orderBy,
+		SortOrder:            sortOrder,
+		NextPageToken:        &nextPageToken,
 	})
 	if err != nil {
 		statusCode := api.ErrToStatus(err)

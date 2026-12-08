@@ -13,7 +13,11 @@ const (
 	MetricsTypeAccuracy        MetricsType = "accuracy-metrics"
 	MetricsTypeSecurityMetrics MetricsType = "security-metrics"
 	MetricsTypeEvaluation      MetricsType = "evaluation-metrics"
-	CatalogMetricsArtifactType             = "metrics-artifact"
+	// MetricsTypeSecurityScanReports holds model-validation security scan
+	// results (clairscan, picklescan, ...). Distinct from
+	// MetricsTypeSecurityMetrics, which holds garak AI-safety evaluation rows.
+	MetricsTypeSecurityScanReports MetricsType = "security-scan-reports"
+	CatalogMetricsArtifactType                 = "metrics-artifact"
 )
 
 type CatalogMetricsArtifactListOptions struct {

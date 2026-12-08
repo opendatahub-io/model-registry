@@ -140,6 +140,23 @@ func (r *CatalogArtifactRepositoryImpl) List(listOptions models.CatalogArtifactL
 		query = query.Where("type_id IN ?", catalogTypeIDs)
 	}
 
+	// Apply required metrics categories independently of the caller's filter.
+	if len(listOptions.MetricsTypesFilter) > 0 {
+		included := r.db.Model(&schema.ArtifactProperty{}).
+			Select("artifact_id").
+			Where("name = ? AND is_custom_property = ? AND string_value IN ?", "metricsType", false, listOptions.MetricsTypesFilter)
+		query = query.Where(utils.GetColumnRef(query, &schema.Artifact{}, "id")+" IN (?)", included)
+	}
+
+	// Exclude metrics categories before pagination while retaining artifacts
+	// that have no metricsType property, such as model artifacts.
+	if len(listOptions.ExcludedMetricsTypes) > 0 {
+		excluded := r.db.Model(&schema.ArtifactProperty{}).
+			Select("artifact_id").
+			Where("name = ? AND is_custom_property = ? AND string_value IN ?", "metricsType", false, listOptions.ExcludedMetricsTypes)
+		query = query.Where(utils.GetColumnRef(query, &schema.Artifact{}, "id")+" NOT IN (?)", excluded)
+	}
+
 	// Apply parent resource filtering if specified
 	if listOptions.ParentResourceID != nil {
 		// Proper GORM JOIN: Use helper that respects naming strategy
