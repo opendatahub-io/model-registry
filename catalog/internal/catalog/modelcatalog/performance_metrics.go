@@ -771,10 +771,10 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	}
 
 	// Build in-memory map for O(1) lookups: external_id -> artifact
-	existingArtifactsMap := make(map[string]bool, existingArtifactsList.Size)
+	existingArtifactsMap := make(map[string]dbmodels.CatalogMetricsArtifact, existingArtifactsList.Size)
 	for _, artifact := range existingArtifactsList.Items {
 		if artifact.GetAttributes() != nil && artifact.GetAttributes().ExternalID != nil {
-			existingArtifactsMap[*artifact.GetAttributes().ExternalID] = true
+			existingArtifactsMap[*artifact.GetAttributes().ExternalID] = artifact
 		}
 	}
 
@@ -784,7 +784,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	// Check evaluation artifacts
 	if len(evaluationRecords) > 0 {
 		externalID := fmt.Sprintf("accuracy-metrics-model-%d", modelID)
-		if !existingArtifactsMap[externalID] {
+		if existingArtifactsMap[externalID] == nil {
 			artifact := createAccuracyMetricsArtifact(evaluationRecords, modelID, metricsArtifactTypeID, overallAccuracy, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -806,7 +806,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 			continue
 		}
 		seenEvaluationIDs[evalRecord.ID] = true
-		if !existingArtifactsMap[evalRecord.ID] {
+		if existingArtifactsMap[evalRecord.ID] == nil {
 			artifact := createEvaluationArtifact(evalRecord, metricsArtifactTypeID)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -816,7 +816,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 
 	// Check performance artifacts
 	for _, perfRecord := range performanceRecords {
-		if !existingArtifactsMap[perfRecord.ID] {
+		if existingArtifactsMap[perfRecord.ID] == nil {
 			artifact := createPerformanceArtifact(perfRecord, modelID, metricsArtifactTypeID, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -832,7 +832,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 			continue
 		}
 		seenSecurityIDs[secRecord.ID] = true
-		if !existingArtifactsMap[secRecord.ID] {
+		if existingArtifactsMap[secRecord.ID] == nil {
 			artifact := createSecurityArtifact(secRecord, modelID, metricsArtifactTypeID, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -840,8 +840,8 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		}
 	}
 
-	// Check security scan artifacts; one per scan_results[] entry, deduplicated
-	// by the derived scanner x variant x subject identity
+	// Refresh security scan artifacts in place: their scanner x variant x subject
+	// identity stays the same when a rescan changes the result.
 	if scanReport != nil {
 		seenScanIDs := make(map[string]bool, len(scanReport.ScanResults))
 		for _, scanResult := range scanReport.ScanResults {
@@ -851,11 +851,14 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 				continue
 			}
 			seenScanIDs[externalID] = true
-			if !existingArtifactsMap[externalID] {
-				artifact := createSecurityScanArtifact(namespacedModelName, *scanReport, scanResult, metricsArtifactTypeID)
-				artifactsToInsert = append(artifactsToInsert, artifact)
+			artifact := createSecurityScanArtifact(namespacedModelName, *scanReport, scanResult, metricsArtifactTypeID)
+			if existing := existingArtifactsMap[externalID]; existing != nil {
+				artifact.ID = existing.GetID()
+				if _, err := metricsArtifactRepo.Save(artifact, &modelID); err != nil {
+					return 0, fmt.Errorf("failed to update security scan artifact %s: %w", externalID, err)
+				}
 			} else {
-				glog.V(2).Infof("Security scan artifact %s already exists, skipping", externalID)
+				artifactsToInsert = append(artifactsToInsert, artifact)
 			}
 		}
 	}

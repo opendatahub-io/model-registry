@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -939,4 +940,73 @@ func TestIntegration_SecurityScanLoaderRejectsUnsupportedMetricValues(t *testing
 
 	assert.Equal(t, 0, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypeSecurityScanReports))
 	assert.Equal(t, 1, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypePerformance))
+}
+
+func TestIntegration_SecurityScanLoaderUpdatesExistingScan(t *testing.T) {
+	modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID := setupLoaderTestDB(t)
+	const modelID = "org/scan-update-model"
+	const namespacedName = "scan-update-source:" + modelID
+	parentID := saveLoaderModel(t, modelRepo, modelTypeID, namespacedName, "scan-update-source")
+	initialResult := scanResultJSON("clairscan", "x86_64", "sha256:abc123")
+	dir := writeModelDir(t, modelID, scanReportJSON(modelID, initialResult), loaderPerformanceNDJSON("perf-scan-update", modelID))
+
+	created, err := processModelDirectory(dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, namespacedName)
+	require.NoError(t, err)
+	require.Equal(t, 2, created)
+	initial, err := metricsRepo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &parentID})
+	require.NoError(t, err)
+	initialIDs := make(map[models.MetricsType]int32)
+	for _, artifact := range initial.Items {
+		initialIDs[artifact.GetAttributes().MetricsType] = *artifact.GetID()
+	}
+
+	updatedResult := strings.NewReplacer(
+		`"completed"`, `"failed"`,
+		`2026-12-08T10:00:00Z`, `2026-12-09T11:00:00Z`,
+		`"done"`, `"new findings"`,
+		`"value": 1`, `"value": 7`,
+	).Replace(initialResult)
+	for _, tc := range []struct {
+		name, result, summary string
+		clearOptional         bool
+	}{
+		{name: "changed report", result: updatedResult, summary: "new findings"},
+		{name: "cleared optional fields", result: `{"scanner":"clairscan","variant":"x86_64","status":"failed","summary":"","scanned_at":null,"subject":{"kind":"model","id":"sha256:abc123","label":"manifest"},"metrics":[]}`, clearOptional: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "security-scans.json"), []byte(scanReportJSON(modelID, tc.result)), 0o644))
+			// Reload only metrics: the model loader has not deleted any artifacts.
+			created, err := processModelDirectory(dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, namespacedName)
+			require.NoError(t, err)
+			assert.Zero(t, created, "existing scans should be updated in place")
+			stored, err := metricsRepo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &parentID})
+			require.NoError(t, err)
+			require.Len(t, stored.Items, 2, "retain one scan and one performance artifact")
+			for _, artifact := range stored.Items {
+				assert.Equal(t, initialIDs[artifact.GetAttributes().MetricsType], *artifact.GetID())
+				if artifact.GetAttributes().MetricsType != models.MetricsTypeSecurityScanReports {
+					continue
+				}
+				mapped, err := mapToMetricsArtifact(artifact, string(models.MetricsTypeSecurityScanReports))
+				require.NoError(t, err)
+				props := mapped.CatalogMetricsArtifact.CustomProperties
+				require.NotNil(t, props["status"].MetadataStringValue)
+				assert.Equal(t, "failed", props["status"].MetadataStringValue.StringValue)
+				if tc.clearOptional {
+					assert.NotContains(t, props, "summary")
+					assert.NotContains(t, props, "scanned_at")
+					assert.NotContains(t, props, "metrics")
+				} else {
+					require.NotNil(t, props["summary"].MetadataStringValue)
+					assert.Equal(t, tc.summary, props["summary"].MetadataStringValue.StringValue)
+					require.NotNil(t, props["scanned_at"].MetadataStringValue)
+					assert.Equal(t, "2026-12-09T11:00:00Z", props["scanned_at"].MetadataStringValue.StringValue)
+					require.NotNil(t, props["metrics"].MetadataStructValue)
+					metrics, err := base64.StdEncoding.DecodeString(props["metrics"].MetadataStructValue.StructValue)
+					require.NoError(t, err)
+					assert.JSONEq(t, `[{"label":"critical","value":7,"lower_is_better":true}]`, string(metrics))
+				}
+			}
+		})
+	}
 }
