@@ -1010,3 +1010,70 @@ func TestIntegration_SecurityScanLoaderUpdatesExistingScan(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegration_SecurityScanLoaderRemovesObsoleteScans(t *testing.T) {
+	modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID := setupLoaderTestDB(t)
+	const modelID = "org/scan-prune-model"
+	first := scanResultJSON("clairscan", "x86_64", "sha256:first")
+	second := scanResultJSON("picklescan", "", "sha256:second")
+	initialReport := scanReportJSON(modelID, first, second)
+
+	otherID := saveLoaderModel(t, modelRepo, modelTypeID, "scan-prune-other:"+modelID, "scan-prune-other")
+	otherDir := writeModelDir(t, modelID, initialReport, "")
+	_, err := processModelDirectory(otherDir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, "scan-prune-other:"+modelID)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, report string
+		missing      bool
+		wantScans    int
+	}{
+		{name: "removed-result", report: scanReportJSON(modelID, first), wantScans: 1},
+		{name: "empty-results", report: scanReportJSON(modelID)},
+		{name: "empty-file", report: ""},
+		{name: "malformed-report", report: `{`},
+		{name: "unsupported-schema", report: strings.Replace(initialReport, `"schema_version": 1`, `"schema_version": 999`, 1)},
+		{name: "wrong-model", report: strings.Replace(initialReport, modelID, "org/wrong-model", 1)},
+		{name: "missing-report", missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "scan-prune-" + tc.name
+			parentID := saveLoaderModel(t, modelRepo, modelTypeID, source+":"+modelID, source)
+			dir := writeModelDir(t, modelID, initialReport, loaderPerformanceNDJSON("perf-"+source, modelID))
+			created, err := processModelDirectory(dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, source+":"+modelID)
+			require.NoError(t, err)
+			require.Equal(t, 3, created)
+			initial, err := metricsRepo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &parentID})
+			require.NoError(t, err)
+			initialIDs := make(map[int32]bool)
+			for _, artifact := range initial.Items {
+				initialIDs[*artifact.GetID()] = true
+			}
+
+			// No other input rows remain to trigger processing of an empty report.
+			require.NoError(t, os.Remove(filepath.Join(dir, "performance.ndjson")))
+			scansPath := filepath.Join(dir, "security-scans.json")
+			if tc.missing {
+				require.NoError(t, os.Remove(scansPath))
+			} else {
+				require.NoError(t, os.WriteFile(scansPath, []byte(tc.report), 0o644))
+			}
+			created, err = processModelDirectory(dir, modelRepo, metricsRepo, modelTypeID, metricsArtifactTypeID, source+":"+modelID)
+			require.NoError(t, err)
+			assert.Zero(t, created)
+			assert.Equal(t, tc.wantScans, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypeSecurityScanReports))
+			assert.Equal(t, 1, countModelArtifactsByType(t, metricsRepo, parentID, models.MetricsTypePerformance))
+			remaining, err := metricsRepo.List(models.CatalogMetricsArtifactListOptions{ParentResourceID: &parentID})
+			require.NoError(t, err)
+			for _, artifact := range remaining.Items {
+				assert.True(t, initialIDs[*artifact.GetID()], "retained artifacts keep their IDs")
+				if artifact.GetAttributes().MetricsType == models.MetricsTypeSecurityScanReports {
+					mapped, err := mapToMetricsArtifact(artifact, string(models.MetricsTypeSecurityScanReports))
+					require.NoError(t, err)
+					assert.Equal(t, "clairscan", mapped.CatalogMetricsArtifact.CustomProperties["scanner"].MetadataStringValue.StringValue)
+				}
+			}
+			assert.Equal(t, 2, countModelArtifactsByType(t, metricsRepo, otherID, models.MetricsTypeSecurityScanReports), "another source's scans are retained")
+		})
+	}
+}

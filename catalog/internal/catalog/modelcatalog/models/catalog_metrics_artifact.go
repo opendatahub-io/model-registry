@@ -53,4 +53,7 @@ type CatalogMetricsArtifactRepository interface {
 	Save(metricsArtifact CatalogMetricsArtifact, parentResourceID *int32) (CatalogMetricsArtifact, error)
 	// BatchSave inserts multiple metrics artifacts in a single batch operation
 	BatchSave(metricsArtifacts []CatalogMetricsArtifact, parentResourceID *int32) ([]CatalogMetricsArtifact, error)
+	// DeleteObsoleteSecurityScans removes this model's scans absent from externalIDs.
+	// An empty externalIDs slice removes all of the model's security scans.
+	DeleteObsoleteSecurityScans(parentResourceID int32, externalIDs []string) error
 }

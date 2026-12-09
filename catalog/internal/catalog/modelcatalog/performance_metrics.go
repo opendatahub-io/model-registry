@@ -738,8 +738,8 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	}
 
 	// Parse the security scan report if the file exists. Malformed reports or
-	// unknown schema versions skip this model's report with a log; they never
-	// fail the whole load.
+	// unknown schema versions are logged and treated as having no current scans.
+	// They never fail the whole load.
 	var scanReport *securityScanReport
 	scansPath := filepath.Join(dirPath, "security-scans.json")
 	if _, err := os.Stat(scansPath); err == nil {
@@ -756,9 +756,6 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	totalRecords := len(evaluationRecords) + len(performanceRecords) + len(securityRecords)
 	if scanReport != nil {
 		totalRecords += len(scanReport.ScanResults)
-	}
-	if totalRecords == 0 {
-		return 0, nil
 	}
 
 	// Bulk load all existing artifacts for this model and check in-memory
@@ -842,6 +839,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 
 	// Refresh security scan artifacts in place: their scanner x variant x subject
 	// identity stays the same when a rescan changes the result.
+	var currentScanIDs []string
 	if scanReport != nil {
 		seenScanIDs := make(map[string]bool, len(scanReport.ScanResults))
 		for _, scanResult := range scanReport.ScanResults {
@@ -851,6 +849,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 				continue
 			}
 			seenScanIDs[externalID] = true
+			currentScanIDs = append(currentScanIDs, externalID)
 			artifact := createSecurityScanArtifact(namespacedModelName, *scanReport, scanResult, metricsArtifactTypeID)
 			if existing := existingArtifactsMap[externalID]; existing != nil {
 				artifact.ID = existing.GetID()
@@ -863,11 +862,6 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		}
 	}
 
-	if len(artifactsToInsert) == 0 {
-		glog.V(2).Infof("All artifacts already exist for model %s, nothing to insert", modelName)
-		return 0, nil
-	}
-
 	// Batch insert all new artifacts using BatchSave
 	// Convert to slice of interface type for BatchSave
 	artifactsToSave := make([]dbmodels.CatalogMetricsArtifact, len(artifactsToInsert))
@@ -875,12 +869,21 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		artifactsToSave[i] = artifact
 	}
 
-	savedArtifacts, err := metricsArtifactRepo.BatchSave(artifactsToSave, &modelID)
-	if err != nil {
-		return 0, fmt.Errorf("failed to batch save artifacts: %v", err)
+	created := 0
+	if len(artifactsToSave) > 0 {
+		savedArtifacts, err := metricsArtifactRepo.BatchSave(artifactsToSave, &modelID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to batch save artifacts: %v", err)
+		}
+		created = len(savedArtifacts)
 	}
 
-	return len(savedArtifacts), nil
+	// Reconcile even when there were no input rows. A missing, empty, or invalid
+	// report must not leave old scans serving as current results.
+	if err := metricsArtifactRepo.DeleteObsoleteSecurityScans(modelID, currentScanIDs); err != nil {
+		return created, fmt.Errorf("failed to delete obsolete security scans for model %s: %w", modelName, err)
+	}
+	return created, nil
 }
 
 // parseEvaluationFile reads and parses an evaluations.ndjson file
