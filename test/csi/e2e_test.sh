@@ -15,7 +15,7 @@ KUBECTL=${KUBECTL:-"kubectl"}
 # You can provide a local version of the model registry storage initializer
 # In that case, assure that is visible to the local k8s env, e.g., using
 # `kind load docker-image $MRCSI_IMG`
-MRCSI_IMG=${MRCSI_IMG:-"kubeflow/model-registry-storage-initializer:main"}
+MRCSI_IMG=${MRCSI_IMG:-"ghcr.io/kubeflow/hub/storage-initializer:main"}
 
 KSERVE_VERSION=${KSERVE_VERSION:-"0.21.0"}
 MODELREGISTRY_VERSION=${MODELREGISTRY_VERSION:-"v0.3.18"}
