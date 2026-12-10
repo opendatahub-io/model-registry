@@ -923,6 +923,27 @@ func (m *MockCatalogMetricsArtifactRepository) BatchSave(metricsArtifacts []mode
 	return savedArtifacts, nil
 }
 
+func (m *MockCatalogMetricsArtifactRepository) DeleteObsoleteSecurityScans(parentResourceID int32, externalIDs []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	current := make(map[string]bool, len(externalIDs))
+	for _, id := range externalIDs {
+		current[id] = true
+	}
+	retained := make([]models.CatalogMetricsArtifact, 0, len(m.SavedMetrics))
+	for _, artifact := range m.SavedMetrics {
+		attrs := artifact.GetAttributes()
+		if attrs != nil && attrs.MetricsType == models.MetricsTypeSecurityScanReports &&
+			(attrs.ExternalID == nil || !current[*attrs.ExternalID]) {
+			continue
+		}
+		retained = append(retained, artifact)
+	}
+	m.SavedMetrics = retained
+	return nil
+}
+
 // GetSavedMetrics returns a copy of the saved metrics slice in a thread-safe manner.
 func (m *MockCatalogMetricsArtifactRepository) GetSavedMetrics() []models.CatalogMetricsArtifact {
 	m.mu.RLock()

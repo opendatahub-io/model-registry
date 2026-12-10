@@ -75,6 +75,10 @@ model_model_preview_result.go
 model_order_by_field.go
 model_preview_catalog_source_response.go
 model_resource_tier.go
+model_security_scan.go
+model_security_scan_list.go
+model_security_scan_metric.go
+model_security_scan_subject.go
 model_serving_config.go
 model_serving_runtime.go
 model_serving_runtime_capabilities.go

@@ -13,18 +13,18 @@ source ./${DIR}/test_utils.sh
 KUBECTL=${KUBECTL:-"kubectl"}
 
 # You can provide a local version of the model registry storage initializer
-# In that case, assure that is visible to the local k8s env, e.g., using 
+# In that case, assure that is visible to the local k8s env, e.g., using
 # `kind load docker-image $MRCSI_IMG`
-MRCSI_IMG=${MRCSI_IMG:-"kubeflow/model-registry-storage-initializer:main"}
+MRCSI_IMG=${MRCSI_IMG:-"ghcr.io/kubeflow/hub/storage-initializer:main"}
 
-KSERVE_VERSION=${KSERVE_VERSION:-"0.16"}
-MODELREGISTRY_VERSION=${MODELREGISTRY_VERSION:-"v0.3.2"}
-MODELREGISTRY_CSI=${MODELREGISTRY_CSI:-"v0.3.2"}
+KSERVE_VERSION=${KSERVE_VERSION:-"0.21.0"}
+MODELREGISTRY_VERSION=${MODELREGISTRY_VERSION:-"v0.3.18"}
+MODELREGISTRY_CSI=${MODELREGISTRY_CSI:-"v0.3.18"}
 
 # You can provide a local model registry container image
-MR_IMG=${MR_IMG:-"kubeflow/model-registry:$MODELREGISTRY_VERSION"}
+MR_IMG=${MR_IMG:-"ghcr.io/kubeflow/hub/server:$MODELREGISTRY_VERSION"}
 # You can provide a local model registry storage initializer container image
-MR_CSI_IMG=${MR_CSI_IMG:-"kubeflow/model-registry-storage-initializer:$MODELREGISTRY_CSI"}
+MR_CSI_IMG=${MR_CSI_IMG:-"ghcr.io/kubeflow/hub/storage-initializer:$MODELREGISTRY_CSI"}
 
 # Export variables so they're available to setup_test_env.sh
 export KSERVE_VERSION

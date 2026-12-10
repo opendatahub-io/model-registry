@@ -102,6 +102,10 @@ __all__ = [
     "OrderByField",
     "PreviewCatalogSourceResponse",
     "ResourceTier",
+    "SecurityScan",
+    "SecurityScanList",
+    "SecurityScanMetric",
+    "SecurityScanSubject",
     "ServingConfig",
     "ServingRuntime",
     "ServingRuntimeCapabilities",
@@ -209,6 +213,10 @@ from catalog_openapi.models.model_preview_result import ModelPreviewResult as Mo
 from catalog_openapi.models.order_by_field import OrderByField as OrderByField
 from catalog_openapi.models.preview_catalog_source_response import PreviewCatalogSourceResponse as PreviewCatalogSourceResponse
 from catalog_openapi.models.resource_tier import ResourceTier as ResourceTier
+from catalog_openapi.models.security_scan import SecurityScan as SecurityScan
+from catalog_openapi.models.security_scan_list import SecurityScanList as SecurityScanList
+from catalog_openapi.models.security_scan_metric import SecurityScanMetric as SecurityScanMetric
+from catalog_openapi.models.security_scan_subject import SecurityScanSubject as SecurityScanSubject
 from catalog_openapi.models.serving_config import ServingConfig as ServingConfig
 from catalog_openapi.models.serving_runtime import ServingRuntime as ServingRuntime
 from catalog_openapi.models.serving_runtime_capabilities import ServingRuntimeCapabilities as ServingRuntimeCapabilities

@@ -40,8 +40,8 @@ class CatalogMetricsArtifact(BaseModel):
     @field_validator("metrics_type")
     def metrics_type_validate_enum(cls, value):
         """Validates the enum"""
-        if value not in set(["performance-metrics", "accuracy-metrics", "security-metrics"]):
-            raise ValueError("must be one of enum values ('performance-metrics', 'accuracy-metrics', 'security-metrics')")
+        if value not in set(["performance-metrics", "accuracy-metrics", "security-metrics", "evaluation-metrics"]):
+            raise ValueError("must be one of enum values ('performance-metrics', 'accuracy-metrics', 'security-metrics', 'evaluation-metrics')")
         return value
 
     model_config = ConfigDict(
@@ -122,5 +122,3 @@ class CatalogMetricsArtifact(BaseModel):
             "metricsType": obj.get("metricsType")
         })
         return _obj
-
-

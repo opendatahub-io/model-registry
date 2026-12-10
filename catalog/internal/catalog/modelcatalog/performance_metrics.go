@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -267,6 +269,216 @@ func (sr *securityEvaluationRecord) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// securityScanSubject identifies the entity a scan was run against: either a
+// ModelCar image manifest digest or an OCI artifact digest, per subject.kind.
+type securityScanSubject struct {
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// securityScanMetric is one metric row within a scan result. LowerIsBetter is
+// a tri-state: nil means the direction is unspecified. Value is preserved as
+// JSON because the producer exports strings as well as numeric values.
+type securityScanMetric struct {
+	Label         string          `json:"label"`
+	Value         json.RawMessage `json:"value"`
+	LowerIsBetter *bool           `json:"lower_is_better"`
+}
+
+// securityScanResult is one scanner x variant x subject entry from a model's
+// security scan report.
+type securityScanResult struct {
+	Scanner   string               `json:"scanner"`
+	Variant   *string              `json:"variant"`
+	Status    string               `json:"status"`
+	ScannedAt *string              `json:"scanned_at"`
+	Summary   string               `json:"summary"`
+	Subject   securityScanSubject  `json:"subject"`
+	Metrics   []securityScanMetric `json:"metrics"`
+}
+
+// securityScanReport is the per-model report stored in security-scans.json,
+// exported verbatim by the model-validation API.
+type securityScanReport struct {
+	SchemaVersion int                  `json:"schema_version"`
+	ModelID       string               `json:"model_id"`
+	ScanResults   []securityScanResult `json:"scan_results"`
+}
+
+// knownSecurityScanSchemaVersions lists the report schema versions this loader
+// understands. Unknown versions skip the model's report (with a log) rather
+// than storing data this code may map incorrectly.
+var knownSecurityScanSchemaVersions = map[int]bool{1: true}
+
+// knownSecurityScanSubjectKinds lists the accepted subject.kind values.
+var knownSecurityScanSubjectKinds = map[string]bool{
+	"model":          true,
+	"model_revision": true,
+	"artifact":       true,
+}
+
+// parseSecurityScanFile reads and parses a security-scans.json file.
+func parseSecurityScanFile(filePath string) (*securityScanReport, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open security scans file %s: %v", filePath, err)
+	}
+
+	var report securityScanReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("failed to parse security scans report: %v", err)
+	}
+
+	return &report, nil
+}
+
+// validate mirrors the producer-side qualifier rules: unknown schema_version
+// or malformed entries skip the whole model's report (diagnostics, not a
+// crash), so contract drift surfaces at load time instead of in the dashboard.
+func (r *securityScanReport) validate(expectedModelID string) error {
+	if !knownSecurityScanSchemaVersions[r.SchemaVersion] {
+		return fmt.Errorf("unknown schema_version %d", r.SchemaVersion)
+	}
+	if strings.TrimSpace(r.ModelID) == "" {
+		return fmt.Errorf("missing required model_id")
+	}
+	// The report lives in the model's directory; the directory cache matches
+	// case-insensitively, so a case-only difference is accepted here too.
+	if !strings.EqualFold(r.ModelID, expectedModelID) {
+		return fmt.Errorf("model_id %q does not match metadata id %q", r.ModelID, expectedModelID)
+	}
+	for i, result := range r.ScanResults {
+		if strings.TrimSpace(result.Scanner) == "" {
+			return fmt.Errorf("scan_results[%d]: missing scanner", i)
+		}
+		if strings.TrimSpace(result.Status) == "" {
+			return fmt.Errorf("scan_results[%d]: missing status", i)
+		}
+		if !knownSecurityScanSubjectKinds[result.Subject.Kind] {
+			return fmt.Errorf("scan_results[%d]: unknown subject.kind %q", i, result.Subject.Kind)
+		}
+		if result.ScannedAt != nil {
+			if _, err := time.Parse(time.RFC3339, *result.ScannedAt); err != nil {
+				return fmt.Errorf("scan_results[%d]: scanned_at %q is not RFC 3339: %v", i, *result.ScannedAt, err)
+			}
+		}
+		for j, metric := range result.Metrics {
+			if strings.TrimSpace(metric.Label) == "" {
+				return fmt.Errorf("scan_results[%d].metrics[%d]: missing label", i, j)
+			}
+			var value any
+			decoder := json.NewDecoder(bytes.NewReader(metric.Value))
+			decoder.UseNumber()
+			if err := decoder.Decode(&value); err != nil {
+				return fmt.Errorf("scan_results[%d].metrics[%d]: invalid value: %w", i, j, err)
+			}
+			switch value.(type) {
+			case string, json.Number:
+				// Retain metric.Value unchanged to preserve producer numeric precision.
+			default:
+				return fmt.Errorf("scan_results[%d].metrics[%d]: value must be a string or number", i, j)
+			}
+		}
+	}
+	return nil
+}
+
+// securityScanExternalID builds the stable artifact identity for one scan
+// result: scanner x variant x subject, scoped to the source-namespaced model
+// name so identical reports from different sources never collide. Each
+// component is written with a byte-length prefix so delimiters inside values
+// cannot forge component boundaries. Variants are nullable; a tag distinguishes
+// a missing variant from an explicitly empty one. Hashing the components keeps
+// the identity within the 255-byte name and external_id column limits.
+func securityScanExternalID(namespacedModelName string, result securityScanResult) string {
+	variantTag, variant := "nil", ""
+	if result.Variant != nil {
+		variantTag, variant = "value", *result.Variant
+	}
+	parts := []string{
+		namespacedModelName, result.Scanner, variantTag, variant,
+		result.Subject.Kind, result.Subject.ID,
+	}
+	var id strings.Builder
+	for _, part := range parts {
+		id.WriteString(strconv.Itoa(len(part)))
+		id.WriteByte(':')
+		id.WriteString(part)
+	}
+	return fmt.Sprintf("security-scans-%x", sha256.Sum256([]byte(id.String())))
+}
+
+// createSecurityScanArtifact creates one security-scan-reports metrics
+// artifact per scan result. The export's per-row data is carried in
+// customProperties; the nested metrics[] array is stored as raw JSON bytes.
+// The scan-specific conversion in mapToMetricsArtifact base64-encodes those
+// bytes directly, so one decode of the MetadataStructValue property yields
+// the original metrics array with the lower_is_better tri-state intact.
+func createSecurityScanArtifact(namespacedModelName string, report securityScanReport, result securityScanResult, typeID int32) *dbmodels.CatalogMetricsArtifactImpl {
+	externalID := securityScanExternalID(namespacedModelName, result)
+	artifactName := externalID
+
+	now := time.Now().UnixMilli()
+	createTime := now
+	updateTime := now
+	if result.ScannedAt != nil {
+		if scannedAt, err := time.Parse(time.RFC3339, *result.ScannedAt); err == nil {
+			createTime = scannedAt.UnixMilli()
+			updateTime = scannedAt.UnixMilli()
+		}
+	}
+
+	properties := []models.Properties{}
+	customProps := []models.Properties{}
+
+	stringProp := func(name, value string) {
+		if value != "" {
+			customProps = append(customProps, models.Properties{Name: name, StringValue: &value})
+		}
+	}
+	stringProp("scanner", result.Scanner)
+	stringProp("status", result.Status)
+	if result.Variant != nil {
+		// variant is nullable in the export; a present value is preserved,
+		// an absent one is simply omitted.
+		variant := *result.Variant
+		customProps = append(customProps, models.Properties{Name: "variant", StringValue: &variant})
+	}
+	if result.ScannedAt != nil {
+		// kept as the RFC 3339 string the model-validation API emits
+		scannedAt := *result.ScannedAt
+		customProps = append(customProps, models.Properties{Name: "scanned_at", StringValue: &scannedAt})
+	}
+	stringProp("summary", result.Summary)
+	stringProp("subject.kind", result.Subject.Kind)
+	stringProp("subject.id", result.Subject.ID)
+	stringProp("subject.label", result.Subject.Label)
+	customProps = append(customProps, models.Properties{Name: "schema_version", IntValue: new(int32(report.SchemaVersion))})
+
+	if len(result.Metrics) > 0 {
+		if encoded, err := json.Marshal(result.Metrics); err == nil {
+			metricsJSON := encoded
+			customProps = append(customProps, models.Properties{Name: "metrics", ByteValue: &metricsJSON})
+		} else {
+			glog.Warningf("%s: failed to marshal metrics: %v", artifactName, err)
+		}
+	}
+
+	return &dbmodels.CatalogMetricsArtifactImpl{
+		TypeID: &typeID,
+		Attributes: &dbmodels.CatalogMetricsArtifactAttributes{
+			Name:                     &artifactName,
+			ExternalID:               &externalID,
+			CreateTimeSinceEpoch:     &createTime,
+			LastUpdateTimeSinceEpoch: &updateTime,
+			MetricsType:              dbmodels.MetricsTypeSecurityScanReports,
+		},
+		Properties:       &properties,
+		CustomProperties: &customProps,
+	}
+}
+
 type PerformanceMetricsLoader struct {
 	path                  []string
 	modelRepo             dbmodels.CatalogModelRepository
@@ -475,12 +687,15 @@ func processModelDirectory(dirPath string, modelRepo dbmodels.CatalogModelReposi
 	glog.V(2).Infof("Found existing model %s with ID %d, processing metrics", namespacedModelName, modelID)
 
 	// Use batch processing for all artifacts
-	return processModelArtifactsBatch(dirPath, modelID, metadata.ID, metadata.OverallAccuracy, metricsArtifactRepo, metricsArtifactTypeID)
+	return processModelArtifactsBatch(dirPath, modelID, metadata.ID, namespacedModelName, metadata.OverallAccuracy, metricsArtifactRepo, metricsArtifactTypeID)
 }
 
 // processModelArtifactsBatch processes all metric artifacts for a model in batch
-// This reduces DB overhead by parsing, checking, and inserting in optimized phases
-func processModelArtifactsBatch(dirPath string, modelID int32, modelName string, overallAccuracy *float64, metricsArtifactRepo dbmodels.CatalogMetricsArtifactRepository, metricsArtifactTypeID int32) (int, error) {
+// This reduces DB overhead by parsing, checking, and inserting in optimized phases.
+// modelName is the unnamespaced metadata.ID used for report validation;
+// namespacedModelName is the stored model name (sourceId:modelName) used for
+// security scan artifact identity.
+func processModelArtifactsBatch(dirPath string, modelID int32, modelName string, namespacedModelName string, overallAccuracy *float64, metricsArtifactRepo dbmodels.CatalogMetricsArtifactRepository, metricsArtifactTypeID int32) (int, error) {
 	// Parse all metrics files
 	var evaluationRecords []evaluationRecord
 	var performanceRecords []performanceRecord
@@ -522,9 +737,25 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		}
 	}
 
+	// Parse the security scan report if the file exists. Malformed reports or
+	// unknown schema versions are logged and treated as having no current scans.
+	// They never fail the whole load.
+	var scanReport *securityScanReport
+	scansPath := filepath.Join(dirPath, "security-scans.json")
+	if _, err := os.Stat(scansPath); err == nil {
+		report, err := parseSecurityScanFile(scansPath)
+		if err != nil {
+			glog.Errorf("Failed to parse security scans file for %s: %v", modelName, err)
+		} else if err := report.validate(modelName); err != nil {
+			glog.Warningf("Skipping security scans report for %s: %v", modelName, err)
+		} else {
+			scanReport = report
+		}
+	}
+
 	totalRecords := len(evaluationRecords) + len(performanceRecords) + len(securityRecords)
-	if totalRecords == 0 {
-		return 0, nil
+	if scanReport != nil {
+		totalRecords += len(scanReport.ScanResults)
 	}
 
 	// Bulk load all existing artifacts for this model and check in-memory
@@ -537,10 +768,10 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	}
 
 	// Build in-memory map for O(1) lookups: external_id -> artifact
-	existingArtifactsMap := make(map[string]bool, existingArtifactsList.Size)
+	existingArtifactsMap := make(map[string]dbmodels.CatalogMetricsArtifact, existingArtifactsList.Size)
 	for _, artifact := range existingArtifactsList.Items {
 		if artifact.GetAttributes() != nil && artifact.GetAttributes().ExternalID != nil {
-			existingArtifactsMap[*artifact.GetAttributes().ExternalID] = true
+			existingArtifactsMap[*artifact.GetAttributes().ExternalID] = artifact
 		}
 	}
 
@@ -550,7 +781,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 	// Check evaluation artifacts
 	if len(evaluationRecords) > 0 {
 		externalID := fmt.Sprintf("accuracy-metrics-model-%d", modelID)
-		if !existingArtifactsMap[externalID] {
+		if existingArtifactsMap[externalID] == nil {
 			artifact := createAccuracyMetricsArtifact(evaluationRecords, modelID, metricsArtifactTypeID, overallAccuracy, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -572,7 +803,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 			continue
 		}
 		seenEvaluationIDs[evalRecord.ID] = true
-		if !existingArtifactsMap[evalRecord.ID] {
+		if existingArtifactsMap[evalRecord.ID] == nil {
 			artifact := createEvaluationArtifact(evalRecord, metricsArtifactTypeID)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -582,7 +813,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 
 	// Check performance artifacts
 	for _, perfRecord := range performanceRecords {
-		if !existingArtifactsMap[perfRecord.ID] {
+		if existingArtifactsMap[perfRecord.ID] == nil {
 			artifact := createPerformanceArtifact(perfRecord, modelID, metricsArtifactTypeID, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -598,7 +829,7 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 			continue
 		}
 		seenSecurityIDs[secRecord.ID] = true
-		if !existingArtifactsMap[secRecord.ID] {
+		if existingArtifactsMap[secRecord.ID] == nil {
 			artifact := createSecurityArtifact(secRecord, modelID, metricsArtifactTypeID, nil, nil)
 			artifactsToInsert = append(artifactsToInsert, artifact)
 		} else {
@@ -606,9 +837,29 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		}
 	}
 
-	if len(artifactsToInsert) == 0 {
-		glog.V(2).Infof("All artifacts already exist for model %s, nothing to insert", modelName)
-		return 0, nil
+	// Refresh security scan artifacts in place: their scanner x variant x subject
+	// identity stays the same when a rescan changes the result.
+	var currentScanIDs []string
+	if scanReport != nil {
+		seenScanIDs := make(map[string]bool, len(scanReport.ScanResults))
+		for _, scanResult := range scanReport.ScanResults {
+			externalID := securityScanExternalID(namespacedModelName, scanResult)
+			if seenScanIDs[externalID] {
+				glog.Warningf("Duplicate security scan artifact ID %s in file, skipping", externalID)
+				continue
+			}
+			seenScanIDs[externalID] = true
+			currentScanIDs = append(currentScanIDs, externalID)
+			artifact := createSecurityScanArtifact(namespacedModelName, *scanReport, scanResult, metricsArtifactTypeID)
+			if existing := existingArtifactsMap[externalID]; existing != nil {
+				artifact.ID = existing.GetID()
+				if _, err := metricsArtifactRepo.Save(artifact, &modelID); err != nil {
+					return 0, fmt.Errorf("failed to update security scan artifact %s: %w", externalID, err)
+				}
+			} else {
+				artifactsToInsert = append(artifactsToInsert, artifact)
+			}
+		}
 	}
 
 	// Batch insert all new artifacts using BatchSave
@@ -618,12 +869,21 @@ func processModelArtifactsBatch(dirPath string, modelID int32, modelName string,
 		artifactsToSave[i] = artifact
 	}
 
-	savedArtifacts, err := metricsArtifactRepo.BatchSave(artifactsToSave, &modelID)
-	if err != nil {
-		return 0, fmt.Errorf("failed to batch save artifacts: %v", err)
+	created := 0
+	if len(artifactsToSave) > 0 {
+		savedArtifacts, err := metricsArtifactRepo.BatchSave(artifactsToSave, &modelID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to batch save artifacts: %v", err)
+		}
+		created = len(savedArtifacts)
 	}
 
-	return len(savedArtifacts), nil
+	// Reconcile even when there were no input rows. A missing, empty, or invalid
+	// report must not leave old scans serving as current results.
+	if err := metricsArtifactRepo.DeleteObsoleteSecurityScans(modelID, currentScanIDs); err != nil {
+		return created, fmt.Errorf("failed to delete obsolete security scans for model %s: %w", modelName, err)
+	}
+	return created, nil
 }
 
 // parseEvaluationFile reads and parses an evaluations.ndjson file

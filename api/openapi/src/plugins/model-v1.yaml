@@ -283,8 +283,122 @@ paths:
       - $ref: "#/components/parameters/artifactOrderBy"
       - $ref: "#/components/parameters/sortOrder"
       - $ref: "#/components/parameters/nextPageToken"
+  /api/model_catalog/v1/sources/{source_id}/models/{model_name}/artifacts/security_scans:
+    description: >-
+      Lists stored security scan results. Each item contains the scanner, status,
+      variant, subject, scan timestamp, summary, and metrics directly.
+      Metric values are strings and lower_is_better is a nullable boolean.
+      Returns an empty list when the model has no security scan report.
+    get:
+      summary: List security scan artifacts for a model.
+      tags:
+        - ModelCatalogService
+      responses:
+        "200":
+          $ref: "#/components/responses/SecurityScanListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+      operationId: getAllModelSecurityScanArtifacts
+    parameters:
+      - name: source_id
+        description: A unique identifier for a `CatalogSource`.
+        schema:
+          type: string
+        in: path
+        required: true
+      - name: model_name
+        description: A unique identifier for the model.
+        schema:
+          type: string
+        in: path
+        required: true
+      - $ref: "#/components/parameters/artifactFilterQuery"
+      - $ref: "#/components/parameters/pageSize"
+      - $ref: "#/components/parameters/artifactOrderBy"
+      - $ref: "#/components/parameters/sortOrder"
+      - $ref: "#/components/parameters/nextPageToken"
 components:
   schemas:
+    SecurityScan:
+      description: One security scan result for a model, variant, and subject.
+      type: object
+      required:
+        - status
+        - metrics
+        - scanner
+        - subject
+        - summary
+        - variant
+        - scanned_at
+      properties:
+        status:
+          type: string
+        metrics:
+          type: array
+          items:
+            $ref: "#/components/schemas/SecurityScanMetric"
+        scanner:
+          type: string
+        subject:
+          $ref: "#/components/schemas/SecurityScanSubject"
+        summary:
+          type: string
+        variant:
+          type: string
+          nullable: true
+        scanned_at:
+          type: string
+          nullable: true
+          description: RFC 3339 timestamp of the scan, or null if unavailable.
+    SecurityScanMetric:
+      description: A metric reported by a security scanner.
+      type: object
+      required:
+        - label
+        - value
+        - lower_is_better
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+          description: Metric value formatted as a string.
+        lower_is_better:
+          type: boolean
+          nullable: true
+          description: Whether a smaller value is better, or null if unspecified.
+    SecurityScanSubject:
+      description: The entity the security scan analyzed.
+      type: object
+      required:
+        - id
+        - kind
+        - label
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+    SecurityScanList:
+      description: A page of security scan results.
+      allOf:
+        - type: object
+          required:
+            - items
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/SecurityScan"
+        - $ref: "#/components/schemas/BaseResourceList"
     CatalogArtifact:
       description: A single artifact in the catalog API.
       oneOf:
@@ -446,6 +560,12 @@ components:
             - items
         - $ref: "#/components/schemas/BaseResourceList"
   responses:
+    SecurityScanListResponse:
+      description: A response containing a page of security scan results.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SecurityScanList"
     CatalogArtifactListResponse:
       content:
         application/json:

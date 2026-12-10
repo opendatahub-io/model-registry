@@ -16,6 +16,7 @@ import (
 	"github.com/kubeflow/hub/catalog/internal/catalog/basecatalog"
 	"github.com/kubeflow/hub/catalog/internal/catalog/mcpcatalog"
 	"github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog"
+	modelcatalogmodels "github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog/models"
 	"github.com/kubeflow/hub/catalog/internal/catalog/serving_runtimecatalog"
 	"github.com/kubeflow/hub/catalog/internal/db/models"
 	model "github.com/kubeflow/hub/catalog/pkg/openapi"
@@ -78,6 +79,11 @@ func WithServingRuntimeSources(sc *serving_runtimecatalog.ServingRuntimeSourceCo
 
 // GetAllModelArtifacts retrieves all model artifacts for a given model from the specified source.
 func (m *ModelCatalogServiceAPIService) GetAllModelArtifacts(ctx context.Context, sourceID string, modelName string, artifactType []model.ArtifactTypeQueryParam, filterQuery string, pageSize string, orderBy string, sortOrder model.SortOrder, nextPageToken string) (ImplResponse, error) {
+	return m.getModelArtifacts(ctx, sourceID, modelName, artifactType, filterQuery, pageSize, orderBy, sortOrder, nextPageToken,
+		[]string{string(modelcatalogmodels.MetricsTypeSecurityScanReports)}, nil)
+}
+
+func (m *ModelCatalogServiceAPIService) getModelArtifacts(ctx context.Context, sourceID string, modelName string, artifactType []model.ArtifactTypeQueryParam, filterQuery string, pageSize string, orderBy string, sortOrder model.SortOrder, nextPageToken string, excludedMetricsTypes []string, metricsTypesFilter []string) (ImplResponse, error) {
 	if newName, err := url.PathUnescape(modelName); err == nil {
 		modelName = newName
 	}
@@ -99,12 +105,14 @@ func (m *ModelCatalogServiceAPIService) GetAllModelArtifacts(ctx context.Context
 	}
 
 	artifacts, err := m.provider.GetArtifacts(ctx, modelName, sourceID, catalog.ListArtifactsParams{
-		FilterQuery:         filterQuery,
-		ArtifactTypesFilter: artifactTypesFilter,
-		PageSize:            pageSizeInt,
-		OrderBy:             orderBy,
-		SortOrder:           sortOrder,
-		NextPageToken:       &nextPageToken,
+		FilterQuery:          filterQuery,
+		ArtifactTypesFilter:  artifactTypesFilter,
+		MetricsTypesFilter:   metricsTypesFilter,
+		ExcludedMetricsTypes: excludedMetricsTypes,
+		PageSize:             pageSizeInt,
+		OrderBy:              orderBy,
+		SortOrder:            sortOrder,
+		NextPageToken:        &nextPageToken,
 	})
 	if err != nil {
 		statusCode := api.ErrToStatus(err)
@@ -161,6 +169,37 @@ func (m *ModelCatalogServiceAPIService) GetAllModelPerformanceArtifacts(ctx cont
 	}
 
 	return Response(http.StatusOK, artifacts), nil
+}
+
+// GetAllModelSecurityScanArtifacts lists stored scan results using the standard
+// artifact query path, constraining the metrics type before pagination.
+func (m *ModelCatalogServiceAPIService) GetAllModelSecurityScanArtifacts(ctx context.Context, sourceID string, modelName string, filterQuery string, pageSize string, orderBy string, sortOrder model.SortOrder, nextPageToken string) (ImplResponse, error) {
+	response, err := m.getModelArtifacts(ctx, sourceID, modelName,
+		[]model.ArtifactTypeQueryParam{model.ARTIFACTTYPEQUERYPARAM_METRICS_ARTIFACT},
+		filterQuery, pageSize, orderBy, sortOrder, nextPageToken, nil,
+		[]string{string(modelcatalogmodels.MetricsTypeSecurityScanReports)})
+	if err != nil {
+		return response, err
+	}
+	artifacts, ok := response.Body.(model.CatalogArtifactList)
+	if !ok {
+		err := errors.New("unexpected security scan artifact list response")
+		return ErrorResponse(http.StatusInternalServerError, err), err
+	}
+	scans := model.SecurityScanList{
+		NextPageToken: artifacts.NextPageToken,
+		PageSize:      artifacts.PageSize,
+		Size:          artifacts.Size,
+		Items:         make([]model.SecurityScan, 0, len(artifacts.Items)),
+	}
+	for _, artifact := range artifacts.Items {
+		scan, err := securityScanResponse(artifact.CatalogMetricsArtifact)
+		if err != nil {
+			return ErrorResponse(http.StatusInternalServerError, err), err
+		}
+		scans.Items = append(scans.Items, scan)
+	}
+	return Response(http.StatusOK, scans), nil
 }
 
 func (m *ModelCatalogServiceAPIService) FindLabels(ctx context.Context, assetType model.CatalogAssetType, pageSize string, orderBy string, sortOrder model.SortOrder, nextPageToken string) (ImplResponse, error) {

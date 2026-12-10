@@ -32,9 +32,8 @@ var (
 )
 
 // fieldNamingExceptions lists schema properties that are intentionally exempt from the
-// camelCase convention, keyed by the schema they belong to. These mirror the MLMD/protobuf
-// MetadataValue oneOf union field names and must keep their proto casing for wire
-// compatibility with the underlying metadata store.
+// camelCase convention, keyed by the schema they belong to. MetadataValue fields
+// keep their MLMD/protobuf casing; security scan fields follow the scan report format.
 var fieldNamingExceptions = map[string]map[string]bool{
 	"MetadataBoolValue":   {"bool_value": true},
 	"MetadataDoubleValue": {"double_value": true},
@@ -42,6 +41,8 @@ var fieldNamingExceptions = map[string]map[string]bool{
 	"MetadataProtoValue":  {"proto_value": true},
 	"MetadataStringValue": {"string_value": true},
 	"MetadataStructValue": {"struct_value": true},
+	"SecurityScan":        {"scanned_at": true},
+	"SecurityScanMetric":  {"lower_is_better": true},
 }
 
 func TestV1SpecNamingConventions(t *testing.T) {
