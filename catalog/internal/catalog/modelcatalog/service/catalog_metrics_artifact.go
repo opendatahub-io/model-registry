@@ -78,7 +78,7 @@ func (r *CatalogMetricsArtifactRepositoryImpl) Save(ma models.CatalogMetricsArti
 	}
 
 	switch attr.MetricsType {
-	case models.MetricsTypeAccuracy, models.MetricsTypePerformance, models.MetricsTypeSecurityMetrics, models.MetricsTypeEvaluation:
+	case models.MetricsTypeAccuracy, models.MetricsTypePerformance, models.MetricsTypeSecurityMetrics, models.MetricsTypeEvaluation, models.MetricsTypeSecurityScanReports:
 		// OK
 	default:
 		return ma, fmt.Errorf("invalid artifact: unknown metrics type: %s", attr.MetricsType)
@@ -112,7 +112,7 @@ func (r *CatalogMetricsArtifactRepositoryImpl) BatchSave(artifacts []models.Cata
 		}
 
 		switch attr.MetricsType {
-		case models.MetricsTypeAccuracy, models.MetricsTypePerformance, models.MetricsTypeSecurityMetrics, models.MetricsTypeEvaluation:
+		case models.MetricsTypeAccuracy, models.MetricsTypePerformance, models.MetricsTypeSecurityMetrics, models.MetricsTypeEvaluation, models.MetricsTypeSecurityScanReports:
 			// OK
 		default:
 			return nil, fmt.Errorf("invalid artifact at index %d: unknown metrics type: %s", i, attr.MetricsType)
@@ -177,6 +177,21 @@ func (r *CatalogMetricsArtifactRepositoryImpl) BatchSave(artifacts []models.Cata
 	}
 
 	return artifacts, nil
+}
+
+func (r *CatalogMetricsArtifactRepositoryImpl) DeleteObsoleteSecurityScans(parentResourceID int32, externalIDs []string) error {
+	config := r.GetConfig()
+	parentArtifacts := config.DB.Model(&schema.Attribution{}).Select("artifact_id").Where("context_id = ?", parentResourceID)
+	scanArtifacts := config.DB.Model(&schema.ArtifactProperty{}).Select("artifact_id").
+		Where("name = ? AND is_custom_property = ? AND string_value = ?", "metricsType", false, models.MetricsTypeSecurityScanReports)
+	query := config.DB.Where("type_id = ?", config.TypeID).
+		Where("id IN (?)", parentArtifacts).
+		Where("id IN (?)", scanArtifacts)
+	if len(externalIDs) > 0 {
+		query = query.Where("external_id IS NULL OR external_id NOT IN ?", externalIDs)
+	}
+	// Properties and parent attributions are removed by cascading foreign keys.
+	return query.Delete(&schema.Artifact{}).Error
 }
 
 func (r *CatalogMetricsArtifactRepositoryImpl) lookupMetricsArtifactByName(name string) (*schema.Artifact, error) {

@@ -53,11 +53,22 @@ patch = '''
 		return
 	}'''
 
+if sys.argv[2] == 'v1':
+    patch += '''
+
+	// Same for /artifacts/security_scans requests to getAllModelSecurityScanArtifacts
+	if strings.HasSuffix(r.URL.Path, \"/artifacts/security_scans\") {
+		modelName := strings.TrimSuffix(modelNameParam, \"/artifacts/security_scans\")
+		chi.RouteContext(r.Context()).URLParams.Add(\"model_name\", modelName)
+		c.GetAllModelSecurityScanArtifacts(w, r)
+		return
+	}'''
+
 if target in content and patch not in content:
     content = content.replace(target, target + '\n' + patch, 1)
     with open(filepath, 'w') as f:
         f.write(content)
-" "$1"
+" "$1" "$2"
 }
 
 TMPFILES=()
@@ -101,7 +112,7 @@ for VER in "${VERSIONS[@]}"; do
     # Copy model type files — needed by gen_type_asserts.sh
     cp "$GENDIR"/model_*.go "$DST/" 2>/dev/null || true
 
-    apply-model-delegation-patch "$DST/api_model_catalog_service.go"
+    apply-model-delegation-patch "$DST/api_model_catalog_service.go" "$VER"
 
     "$REPO_ROOT/bin/goimports" -w "$DST/api_model_catalog_service.go" "$DST/api_model.go"
 

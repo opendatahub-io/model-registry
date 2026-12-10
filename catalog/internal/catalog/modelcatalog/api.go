@@ -18,12 +18,14 @@ type ListModelsParams struct {
 }
 
 type ListArtifactsParams struct {
-	FilterQuery         string
-	PageSize            int32
-	OrderBy             string
-	SortOrder           model.SortOrder
-	NextPageToken       *string
-	ArtifactTypesFilter []string
+	FilterQuery          string
+	PageSize             int32
+	OrderBy              string
+	SortOrder            model.SortOrder
+	NextPageToken        *string
+	ArtifactTypesFilter  []string
+	MetricsTypesFilter   []string
+	ExcludedMetricsTypes []string
 }
 
 type ListPerformanceArtifactsParams struct {

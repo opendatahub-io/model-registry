@@ -1514,6 +1514,121 @@ func AssertResourceTierRequired(obj model.ResourceTier) error {
 	return nil
 }
 
+// AssertSecurityScanConstraints checks if the values respects the defined constraints
+func AssertSecurityScanConstraints(obj model.SecurityScan) error {
+	for _, el := range obj.Metrics {
+		if err := AssertSecurityScanMetricConstraints(el); err != nil {
+			return err
+		}
+	}
+	if err := AssertSecurityScanSubjectConstraints(obj.Subject); err != nil {
+		return err
+	}
+	return nil
+}
+
+// AssertSecurityScanListConstraints checks if the values respects the defined constraints
+func AssertSecurityScanListConstraints(obj model.SecurityScanList) error {
+	for _, el := range obj.Items {
+		if err := AssertSecurityScanConstraints(el); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AssertSecurityScanListRequired checks if the required fields are not zero-ed
+func AssertSecurityScanListRequired(obj model.SecurityScanList) error {
+	elements := map[string]interface{}{
+		"nextPageToken": obj.NextPageToken,
+		"pageSize":      obj.PageSize,
+		"size":          obj.Size,
+		"items":         obj.Items,
+	}
+	for name, el := range elements {
+		if isZero := IsZeroValue(el); isZero {
+			return &RequiredError{Field: name}
+		}
+	}
+
+	for _, el := range obj.Items {
+		if err := AssertSecurityScanRequired(el); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AssertSecurityScanMetricConstraints checks if the values respects the defined constraints
+func AssertSecurityScanMetricConstraints(obj model.SecurityScanMetric) error {
+	return nil
+}
+
+// AssertSecurityScanMetricRequired checks if the required fields are not zero-ed
+func AssertSecurityScanMetricRequired(obj model.SecurityScanMetric) error {
+	elements := map[string]interface{}{
+		"label":           obj.Label,
+		"value":           obj.Value,
+		"lower_is_better": obj.LowerIsBetter,
+	}
+	for name, el := range elements {
+		if isZero := IsZeroValue(el); isZero {
+			return &RequiredError{Field: name}
+		}
+	}
+
+	return nil
+}
+
+// AssertSecurityScanRequired checks if the required fields are not zero-ed
+func AssertSecurityScanRequired(obj model.SecurityScan) error {
+	elements := map[string]interface{}{
+		"status":     obj.Status,
+		"metrics":    obj.Metrics,
+		"scanner":    obj.Scanner,
+		"subject":    obj.Subject,
+		"summary":    obj.Summary,
+		"variant":    obj.Variant,
+		"scanned_at": obj.ScannedAt,
+	}
+	for name, el := range elements {
+		if isZero := IsZeroValue(el); isZero {
+			return &RequiredError{Field: name}
+		}
+	}
+
+	for _, el := range obj.Metrics {
+		if err := AssertSecurityScanMetricRequired(el); err != nil {
+			return err
+		}
+	}
+	if err := AssertSecurityScanSubjectRequired(obj.Subject); err != nil {
+		return err
+	}
+	return nil
+}
+
+// AssertSecurityScanSubjectConstraints checks if the values respects the defined constraints
+func AssertSecurityScanSubjectConstraints(obj model.SecurityScanSubject) error {
+	return nil
+}
+
+// AssertSecurityScanSubjectRequired checks if the required fields are not zero-ed
+func AssertSecurityScanSubjectRequired(obj model.SecurityScanSubject) error {
+	elements := map[string]interface{}{
+		"id":    obj.Id,
+		"kind":  obj.Kind,
+		"label": obj.Label,
+	}
+	for name, el := range elements {
+		if isZero := IsZeroValue(el); isZero {
+			return &RequiredError{Field: name}
+		}
+	}
+
+	return nil
+}
+
 // AssertServingConfigConstraints checks if the values respects the defined constraints
 func AssertServingConfigConstraints(obj model.ServingConfig) error {
 	if obj.ToolCalling != nil {

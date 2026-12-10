@@ -13,7 +13,11 @@ const (
 	MetricsTypeAccuracy        MetricsType = "accuracy-metrics"
 	MetricsTypeSecurityMetrics MetricsType = "security-metrics"
 	MetricsTypeEvaluation      MetricsType = "evaluation-metrics"
-	CatalogMetricsArtifactType             = "metrics-artifact"
+	// MetricsTypeSecurityScanReports holds model-validation security scan
+	// results (clairscan, picklescan, ...). Distinct from
+	// MetricsTypeSecurityMetrics, which holds garak AI-safety evaluation rows.
+	MetricsTypeSecurityScanReports MetricsType = "security-scan-reports"
+	CatalogMetricsArtifactType                 = "metrics-artifact"
 )
 
 type CatalogMetricsArtifactListOptions struct {
@@ -49,4 +53,7 @@ type CatalogMetricsArtifactRepository interface {
 	Save(metricsArtifact CatalogMetricsArtifact, parentResourceID *int32) (CatalogMetricsArtifact, error)
 	// BatchSave inserts multiple metrics artifacts in a single batch operation
 	BatchSave(metricsArtifacts []CatalogMetricsArtifact, parentResourceID *int32) ([]CatalogMetricsArtifact, error)
+	// DeleteObsoleteSecurityScans removes this model's scans absent from externalIDs.
+	// An empty externalIDs slice removes all of the model's security scans.
+	DeleteObsoleteSecurityScans(parentResourceID int32, externalIDs []string) error
 }

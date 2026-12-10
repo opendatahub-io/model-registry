@@ -83,6 +83,10 @@ from catalog_openapi.models.model_preview_result import ModelPreviewResult
 from catalog_openapi.models.order_by_field import OrderByField
 from catalog_openapi.models.preview_catalog_source_response import PreviewCatalogSourceResponse
 from catalog_openapi.models.resource_tier import ResourceTier
+from catalog_openapi.models.security_scan import SecurityScan
+from catalog_openapi.models.security_scan_list import SecurityScanList
+from catalog_openapi.models.security_scan_metric import SecurityScanMetric
+from catalog_openapi.models.security_scan_subject import SecurityScanSubject
 from catalog_openapi.models.serving_config import ServingConfig
 from catalog_openapi.models.serving_runtime import ServingRuntime
 from catalog_openapi.models.serving_runtime_capabilities import ServingRuntimeCapabilities

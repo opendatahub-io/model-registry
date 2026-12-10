@@ -1,13 +1,16 @@
 package modelcatalog
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kubeflow/hub/catalog/internal/catalog/modelcatalog/models"
+	dbentity "github.com/kubeflow/hub/internal/platform/db/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -2285,4 +2288,568 @@ func TestSecurityDuplicateIDDeduplication(t *testing.T) {
 			t.Errorf("expected unique-id to appear exactly once, got %d", ids["unique-id"])
 		}
 	})
+}
+
+func writeTempJSON(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "security-scans.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("failed to write temp JSON: %v", err)
+	}
+	return path
+}
+
+const validSecurityScanJSON = `{
+  "schema_version": 1,
+  "model_id": "RedHatAI/test-model",
+  "scan_results": [
+    {
+      "scanner": "clairscan",
+      "variant": "x86_64",
+      "status": "completed",
+      "scanned_at": "2026-11-15T10:30:00Z",
+      "summary": "3 CVEs found",
+      "subject": {"kind": "model", "id": "sha256:abc123", "label": "ModelCar image manifest"},
+      "metrics": [
+        {"label": "critical", "value": 1, "lower_is_better": true},
+        {"label": "high", "value": 2, "lower_is_better": true},
+        {"label": "unspecified_direction", "value": 0}
+      ]
+    },
+    {
+      "scanner": "picklescan",
+      "variant": null,
+      "status": "completed",
+      "scanned_at": "2026-11-15T11:00:00Z",
+      "summary": "clean",
+      "subject": {"kind": "artifact", "id": "sha256:def456", "label": "OCI artifact"},
+      "metrics": []
+    }
+  ]
+}`
+
+func TestParseSecurityScanFile(t *testing.T) {
+	t.Run("valid report", func(t *testing.T) {
+		path := writeTempJSON(t, validSecurityScanJSON)
+
+		report, err := parseSecurityScanFile(path)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if report.SchemaVersion != 1 {
+			t.Errorf("SchemaVersion = %d, want 1", report.SchemaVersion)
+		}
+		if report.ModelID != "RedHatAI/test-model" {
+			t.Errorf("ModelID = %q, want RedHatAI/test-model", report.ModelID)
+		}
+		if len(report.ScanResults) != 2 {
+			t.Fatalf("expected 2 scan results, got %d", len(report.ScanResults))
+		}
+		first := report.ScanResults[0]
+		if first.Scanner != "clairscan" || first.Variant == nil || *first.Variant != "x86_64" {
+			t.Errorf("unexpected first result: %+v", first)
+		}
+		if len(first.Metrics) != 3 {
+			t.Errorf("expected 3 metrics, got %d", len(first.Metrics))
+		}
+		if second := report.ScanResults[1]; second.Variant != nil {
+			t.Errorf("expected nil variant on second result, got %q", *second.Variant)
+		}
+	})
+
+	t.Run("malformed JSON returns error", func(t *testing.T) {
+		path := writeTempJSON(t, `{not json`)
+
+		if _, err := parseSecurityScanFile(path); err == nil {
+			t.Fatal("expected error for malformed JSON")
+		}
+	})
+}
+
+func TestSecurityScanReportValidate(t *testing.T) {
+	valid := func() *securityScanReport {
+		report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return report
+	}
+
+	t.Run("valid report passes", func(t *testing.T) {
+		if err := valid().validate("RedHatAI/test-model"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("model id match is case-insensitive", func(t *testing.T) {
+		if err := valid().validate("redhatai/Test-Model"); err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("unknown schema_version is rejected", func(t *testing.T) {
+		report := valid()
+		report.SchemaVersion = 2
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for unknown schema_version")
+		}
+	})
+
+	t.Run("missing model_id is rejected", func(t *testing.T) {
+		report := valid()
+		report.ModelID = ""
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for missing model_id")
+		}
+	})
+
+	t.Run("model_id mismatch is rejected", func(t *testing.T) {
+		if err := valid().validate("other/model"); err == nil {
+			t.Fatal("expected error for model_id mismatch")
+		}
+	})
+
+	t.Run("missing scanner is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Scanner = ""
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for missing scanner")
+		}
+	})
+
+	t.Run("missing status is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Status = " "
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for missing status")
+		}
+	})
+
+	t.Run("unknown subject kind is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Subject.Kind = "mystery"
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for unknown subject.kind")
+		}
+	})
+
+	t.Run("invalid scanned_at is rejected", func(t *testing.T) {
+		report := valid()
+		bad := "15-Nov-2026"
+		report.ScanResults[0].ScannedAt = &bad
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for non-RFC3339 scanned_at")
+		}
+	})
+
+	t.Run("metric without label is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Metrics[0].Label = ""
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for metric missing label")
+		}
+	})
+}
+
+func TestSecurityScanReportValidateMetricValues(t *testing.T) {
+	acceptedValues := []string{
+		`"0"`, `""`, `"not available"`, `2`, `-2`, `0.125`, `1e10`, `9007199254740993`,
+	}
+	for _, value := range acceptedValues {
+		t.Run("accepts "+value, func(t *testing.T) {
+			data := strings.Replace(validSecurityScanJSON, `"value": 1`, `"value": `+value, 1)
+			report, err := parseSecurityScanFile(writeTempJSON(t, data))
+			require.NoError(t, err)
+			require.NoError(t, report.validate("RedHatAI/test-model"))
+		})
+	}
+
+	rejectedValues := []string{
+		`false`, `true`, `{}`, `[]`, `null`,
+	}
+	for _, value := range rejectedValues {
+		t.Run("rejects "+value, func(t *testing.T) {
+			data := strings.Replace(validSecurityScanJSON, `"value": 1`, `"value": `+value, 1)
+			report, err := parseSecurityScanFile(writeTempJSON(t, data))
+			require.NoError(t, err)
+			err = report.validate("RedHatAI/test-model")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "scan_results[0].metrics[0]")
+		})
+	}
+
+	t.Run("missing value is rejected", func(t *testing.T) {
+		report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+		require.NoError(t, err)
+		report.ScanResults[0].Metrics[0].Value = nil
+		err = report.validate("RedHatAI/test-model")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "scan_results[0].metrics[0]")
+	})
+
+	t.Run("unsupported metric in a later result is rejected with its indexes", func(t *testing.T) {
+		report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+		require.NoError(t, err)
+		report.ScanResults[1].Metrics = []securityScanMetric{{Label: "bad", Value: json.RawMessage(`true`)}}
+		err = report.validate("RedHatAI/test-model")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "scan_results[1].metrics[0]")
+	})
+}
+
+func TestSecurityScanMetricValuesPreservedInAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{name: "exported count string", value: `"0"`},
+		{name: "empty string", value: `""`},
+		{name: "text", value: `"not available"`},
+		{name: "integer", value: `2`},
+		{name: "negative integer", value: `-2`},
+		{name: "decimal", value: `0.125`},
+		{name: "exponent notation", value: `1e10`},
+		{name: "large integer", value: `9007199254740993`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(validSecurityScanJSON, `"value": 1`, `"value": `+tc.value, 1)
+			report, err := parseSecurityScanFile(writeTempJSON(t, data))
+			require.NoError(t, err)
+			require.NoError(t, report.validate("RedHatAI/test-model"))
+
+			artifact := createSecurityScanArtifact("RedHatAI/test-model", *report, report.ScanResults[0], 100)
+			mapped, err := mapToMetricsArtifact(artifact, string(models.MetricsTypeSecurityScanReports))
+			require.NoError(t, err)
+			wire, err := json.Marshal(mapped)
+			require.NoError(t, err)
+			var response struct {
+				MetricsType      string `json:"metricsType"`
+				CustomProperties map[string]struct {
+					MetadataType string `json:"metadataType"`
+					StructValue  string `json:"struct_value"`
+				} `json:"customProperties"`
+			}
+			require.NoError(t, json.Unmarshal(wire, &response))
+			assert.Equal(t, "security-scan-reports", response.MetricsType)
+			prop, ok := response.CustomProperties["metrics"]
+			require.True(t, ok)
+			require.Equal(t, "MetadataStructValue", prop.MetadataType)
+			decoded, err := base64.StdEncoding.DecodeString(prop.StructValue)
+			require.NoError(t, err)
+			var metrics []securityScanMetric
+			require.NoError(t, json.Unmarshal(decoded, &metrics))
+			require.Len(t, metrics, 3)
+			assert.Equal(t, tc.value, string(metrics[0].Value))
+			require.NotNil(t, metrics[0].LowerIsBetter)
+			assert.True(t, *metrics[0].LowerIsBetter)
+			assert.Nil(t, metrics[2].LowerIsBetter)
+		})
+	}
+}
+
+func TestCreateSecurityScanArtifact(t *testing.T) {
+	report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	result := report.ScanResults[0]
+	result.Metrics[0].LowerIsBetter = new(true)
+	result.Metrics[1].LowerIsBetter = new(false)
+	result.Metrics[2].LowerIsBetter = nil
+
+	artifact := createSecurityScanArtifact("RedHatAI/test-model", *report, result, 100)
+
+	t.Run("metrics type is security-scan-reports", func(t *testing.T) {
+		if artifact.Attributes.MetricsType != "security-scan-reports" {
+			t.Errorf("MetricsType = %v, want security-scan-reports", artifact.Attributes.MetricsType)
+		}
+	})
+
+	t.Run("external ID hashes scanner, variant, and subject", func(t *testing.T) {
+		want := "security-scans-2312a3894cf259d8249a032b970e80fc13b7979ebb67e7a6a702017c75ffd58e"
+		if artifact.Attributes.ExternalID == nil || *artifact.Attributes.ExternalID != want {
+			t.Errorf("ExternalID = %v, want %q", artifact.Attributes.ExternalID, want)
+		}
+	})
+
+	t.Run("custom properties carry the export data", func(t *testing.T) {
+		props := map[string]dbentity.Properties{}
+		for _, p := range *artifact.CustomProperties {
+			props[p.Name] = p
+		}
+
+		stringChecks := map[string]string{
+			"scanner":       "clairscan",
+			"status":        "completed",
+			"variant":       "x86_64",
+			"scanned_at":    "2026-11-15T10:30:00Z",
+			"summary":       "3 CVEs found",
+			"subject.kind":  "model",
+			"subject.id":    "sha256:abc123",
+			"subject.label": "ModelCar image manifest",
+		}
+		for name, want := range stringChecks {
+			prop, ok := props[name]
+			if !ok {
+				t.Errorf("missing custom property %q", name)
+				continue
+			}
+			if prop.StringValue == nil || *prop.StringValue != want {
+				t.Errorf("%s = %v, want %q", name, prop.StringValue, want)
+			}
+		}
+
+		if prop, ok := props["schema_version"]; !ok || prop.IntValue == nil || *prop.IntValue != 1 {
+			t.Errorf("schema_version = %+v, want int 1", props["schema_version"])
+		}
+	})
+
+	t.Run("metrics array survives API conversion with lower_is_better tri-state", func(t *testing.T) {
+		mapped, err := mapToMetricsArtifact(artifact, string(models.MetricsTypeSecurityScanReports))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		wire, err := json.Marshal(mapped)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var response struct {
+			CustomProperties map[string]struct {
+				MetadataType string `json:"metadataType"`
+				StructValue  string `json:"struct_value"`
+			} `json:"customProperties"`
+		}
+		if err := json.Unmarshal(wire, &response); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		prop, ok := response.CustomProperties["metrics"]
+		if !ok {
+			t.Fatal("missing metrics custom property")
+		}
+		if prop.MetadataType != "MetadataStructValue" {
+			t.Fatalf("metrics metadataType = %q, want MetadataStructValue", prop.MetadataType)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(prop.StructValue)
+		if err != nil {
+			t.Fatalf("metrics struct_value is not base64: %v", err)
+		}
+		var metrics []securityScanMetric
+		if err := json.Unmarshal(decoded, &metrics); err != nil {
+			t.Fatalf("decoded metrics is not the metrics array (quoted base64 bug): %v", err)
+		}
+		if len(metrics) != 3 {
+			t.Fatalf("expected 3 metrics, got %d", len(metrics))
+		}
+		if metrics[0].Label != "critical" || metrics[1].Label != "high" || metrics[2].Label != "unspecified_direction" {
+			t.Errorf("metric labels out of order: %q, %q, %q", metrics[0].Label, metrics[1].Label, metrics[2].Label)
+		}
+		if string(metrics[0].Value) != "1" || string(metrics[1].Value) != "2" || string(metrics[2].Value) != "0" {
+			t.Errorf("metric values not preserved: %s, %s, %s", metrics[0].Value, metrics[1].Value, metrics[2].Value)
+		}
+		if metrics[0].LowerIsBetter == nil || !*metrics[0].LowerIsBetter {
+			t.Errorf("metrics[0].LowerIsBetter = %v, want true", metrics[0].LowerIsBetter)
+		}
+		if metrics[1].LowerIsBetter == nil || *metrics[1].LowerIsBetter {
+			t.Errorf("metrics[1].LowerIsBetter = %v, want false", metrics[1].LowerIsBetter)
+		}
+		if metrics[2].LowerIsBetter != nil {
+			t.Errorf("metrics[2].LowerIsBetter = %v, want nil (tri-state preserved)", metrics[2].LowerIsBetter)
+		}
+	})
+
+	t.Run("empty metrics are omitted from the API response", func(t *testing.T) {
+		mapped, err := mapToMetricsArtifact(createSecurityScanArtifact("RedHatAI/test-model", *report, report.ScanResults[1], 100), string(models.MetricsTypeSecurityScanReports))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assert.NotContains(t, mapped.CatalogMetricsArtifact.CustomProperties, "metrics")
+
+		nilMetrics := report.ScanResults[1]
+		nilMetrics.Metrics = nil
+		mapped, err = mapToMetricsArtifact(createSecurityScanArtifact("RedHatAI/test-model", *report, nilMetrics, 100), string(models.MetricsTypeSecurityScanReports))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assert.NotContains(t, mapped.CatalogMetricsArtifact.CustomProperties, "metrics")
+	})
+
+	t.Run("times come from scanned_at", func(t *testing.T) {
+		want := time.Date(2026, 11, 15, 10, 30, 0, 0, time.UTC).UnixMilli()
+		if artifact.Attributes.CreateTimeSinceEpoch == nil || *artifact.Attributes.CreateTimeSinceEpoch != want {
+			t.Errorf("CreateTimeSinceEpoch = %v, want %v", artifact.Attributes.CreateTimeSinceEpoch, want)
+		}
+		if artifact.Attributes.LastUpdateTimeSinceEpoch == nil || *artifact.Attributes.LastUpdateTimeSinceEpoch != want {
+			t.Errorf("LastUpdateTimeSinceEpoch = %v, want %v", artifact.Attributes.LastUpdateTimeSinceEpoch, want)
+		}
+	})
+
+	t.Run("nil variant is omitted from custom properties", func(t *testing.T) {
+		artifact := createSecurityScanArtifact("RedHatAI/test-model", *report, report.ScanResults[1], 100)
+		for _, p := range *artifact.CustomProperties {
+			if p.Name == "variant" {
+				t.Error("unexpected variant property for null variant")
+			}
+		}
+		want := "security-scans-dd098f7c9d089f51d3f5ea68f179a645f7aa474fb4744ffcc1bf520ded61937e"
+		if artifact.Attributes.ExternalID == nil || *artifact.Attributes.ExternalID != want {
+			t.Errorf("ExternalID = %v, want %q", artifact.Attributes.ExternalID, want)
+		}
+	})
+}
+
+func TestSecurityScanExternalID(t *testing.T) {
+	// A representative scan result reused across identity checks.
+	baseResult := func() securityScanResult {
+		return securityScanResult{
+			Scanner: "clairscan",
+			Variant: new("linux"),
+			Status:  "completed",
+			Subject: securityScanSubject{Kind: "model", ID: "sha256:abc123", Label: "manifest"},
+		}
+	}
+
+	t.Run("long model names fit artifact identity column limits", func(t *testing.T) {
+		modelName := "source:org/" + strings.Repeat("m", 139)
+		result := baseResult()
+		result.Variant = new("x86_64")
+		result.Subject.ID = "sha256:" + strings.Repeat("a", 64)
+		artifact := createSecurityScanArtifact(modelName, securityScanReport{}, result, 100)
+		require.NotNil(t, artifact.Attributes.Name)
+		require.NotNil(t, artifact.Attributes.ExternalID)
+		assert.LessOrEqual(t, len(*artifact.Attributes.Name), 255)
+		assert.LessOrEqual(t, len(*artifact.Attributes.ExternalID), 255)
+		assert.Regexp(t, `^security-scans-[0-9a-f]{64}$`, *artifact.Attributes.ExternalID)
+		assert.Equal(t, *artifact.Attributes.Name, *artifact.Attributes.ExternalID)
+	})
+
+	t.Run("identical inputs produce identical identities", func(t *testing.T) {
+		first := securityScanExternalID("source-a:org/model", baseResult())
+		second := securityScanExternalID("source-a:org/model", baseResult())
+		assert.Equal(t, first, second)
+	})
+
+	t.Run("identical reports in different sources produce different identities", func(t *testing.T) {
+		fromA := securityScanExternalID("source-a:org/model", baseResult())
+		fromB := securityScanExternalID("source-b:org/model", baseResult())
+		assert.NotEqual(t, fromA, fromB)
+
+		report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+		require.NoError(t, err)
+		artifactA := createSecurityScanArtifact("source-a:RedHatAI/test-model", *report, report.ScanResults[0], 100)
+		artifactB := createSecurityScanArtifact("source-b:RedHatAI/test-model", *report, report.ScanResults[0], 100)
+		require.NotNil(t, artifactA.Attributes.Name)
+		require.NotNil(t, artifactB.Attributes.Name)
+		require.NotNil(t, artifactA.Attributes.ExternalID)
+		require.NotNil(t, artifactB.Attributes.ExternalID)
+		assert.NotEqual(t, *artifactA.Attributes.Name, *artifactB.Attributes.Name)
+		assert.NotEqual(t, *artifactA.Attributes.ExternalID, *artifactB.Attributes.ExternalID)
+		assert.Equal(t, *artifactA.Attributes.Name, *artifactA.Attributes.ExternalID)
+	})
+
+	t.Run("reported delimiter collision pair produces distinct identities", func(t *testing.T) {
+		// scanner fixed; variant "linux" + subject "x-y" vs variant "linux-x" + subject "y".
+		// The old dash-delimited format produced the same ID for both.
+		first := baseResult()
+		first.Variant = new("linux")
+		first.Subject.ID = "x-y"
+		second := baseResult()
+		second.Variant = new("linux-x")
+		second.Subject.ID = "y"
+		assert.NotEqual(t, securityScanExternalID("source:org/model", first), securityScanExternalID("source:org/model", second))
+	})
+
+	t.Run("punctuation within components cannot forge component boundaries", func(t *testing.T) {
+		results := []securityScanResult{
+			{Scanner: "a-b", Variant: new("c:d"), Subject: securityScanSubject{Kind: "model", ID: "e.f"}},
+			{Scanner: "a", Variant: new("b-c:d"), Subject: securityScanSubject{Kind: "model", ID: "e.f"}},
+			{Scanner: "a-b:c", Variant: new("d"), Subject: securityScanSubject{Kind: "model", ID: "e"}},
+		}
+		seen := map[string]bool{}
+		for _, result := range results {
+			id := securityScanExternalID("source:org/model", result)
+			assert.False(t, seen[id], "duplicate identity for %+v", result)
+			seen[id] = true
+		}
+	})
+
+	t.Run("subject kind distinguishes identical subject IDs", func(t *testing.T) {
+		modelScan := baseResult()
+		modelScan.Subject.Kind = "model"
+		artifactScan := baseResult()
+		artifactScan.Subject.Kind = "artifact"
+		assert.NotEqual(t, securityScanExternalID("source:org/model", modelScan), securityScanExternalID("source:org/model", artifactScan))
+	})
+
+	t.Run("nil and explicitly empty variants produce distinct identities", func(t *testing.T) {
+		nilVariant := baseResult()
+		nilVariant.Variant = nil
+		emptyVariant := baseResult()
+		emptyVariant.Variant = new("")
+		assert.NotEqual(t, securityScanExternalID("source:org/model", nilVariant), securityScanExternalID("source:org/model", emptyVariant))
+
+		// The tag must also keep a literal "nil" variant from colliding with a missing one.
+		literalNilVariant := baseResult()
+		literalNilVariant.Variant = new("nil")
+		assert.NotEqual(t, securityScanExternalID("source:org/model", nilVariant), securityScanExternalID("source:org/model", literalNilVariant))
+	})
+}
+
+func TestSecurityScanDuplicateIDDeduplication(t *testing.T) {
+	t.Run("duplicate scanner x variant x subject entries produce one artifact", func(t *testing.T) {
+		report, err := parseSecurityScanFile(writeTempJSON(t, validSecurityScanJSON))
+		require.NoError(t, err)
+		// Duplicate the first result with a different summary: same identity.
+		dup := report.ScanResults[0]
+		dup.Summary = "re-run"
+		report.ScanResults = append(report.ScanResults, dup)
+
+		data, err := json.Marshal(report)
+		require.NoError(t, err)
+		path := writeTempJSON(t, string(data))
+		repo := &MockCatalogMetricsArtifactRepository{}
+
+		count, err := processModelArtifactsBatch(filepath.Dir(path), 1, "RedHatAI/test-model", "source:RedHatAI/test-model", nil, repo, 100)
+		require.NoError(t, err)
+		assert.Equal(t, 2, count)
+		saved := repo.GetSavedMetrics()
+		require.Len(t, saved, 2, "duplicate scan should be collapsed while preserving the distinct scan")
+		assert.NotEqual(t, *saved[0].GetAttributes().ExternalID, *saved[1].GetAttributes().ExternalID)
+	})
+}
+
+func TestMapToMetricsArtifactSecurityScanEncodingScope(t *testing.T) {
+	// A manually assembled property represents persisted bytes independently
+	// of the loader, so this covers artifacts already stored in the database.
+	raw := []byte(`[{"label":"count","value":9007199254740993,"lower_is_better":null}]`)
+	artifact := &models.CatalogMetricsArtifactImpl{
+		CustomProperties: &[]dbentity.Properties{
+			{Name: "metrics", ByteValue: &raw},
+			{Name: "other_bytes", ByteValue: &raw},
+			{Name: "scanner", StringValue: new("clairscan")},
+		},
+	}
+	legacyJSON, err := json.Marshal(raw)
+	require.NoError(t, err)
+	legacy := base64.StdEncoding.EncodeToString(legacyJSON)
+	for _, metricsType := range []models.MetricsType{
+		models.MetricsTypeSecurityScanReports,
+		models.MetricsTypeSecurityMetrics,
+		models.MetricsTypePerformance,
+	} {
+		t.Run(string(metricsType), func(t *testing.T) {
+			mapped, err := mapToMetricsArtifact(artifact, string(metricsType))
+			require.NoError(t, err)
+			props := mapped.CatalogMetricsArtifact.CustomProperties
+			require.NotNil(t, props["metrics"].MetadataStructValue)
+			want := legacy
+			if metricsType == models.MetricsTypeSecurityScanReports {
+				want = base64.StdEncoding.EncodeToString(raw)
+			}
+			assert.Equal(t, want, props["metrics"].MetadataStructValue.StructValue)
+			require.NotNil(t, props["other_bytes"].MetadataStructValue)
+			assert.Equal(t, legacy, props["other_bytes"].MetadataStructValue.StructValue)
+			require.NotNil(t, props["scanner"].MetadataStringValue)
+			assert.Equal(t, "clairscan", props["scanner"].MetadataStringValue.StringValue)
+		})
+	}
 }
