@@ -51,6 +51,10 @@ spec:
           - --health-probe-bind-address=:8081
         image: ghcr.io/kubeflow/hub/controller:latest
         name: manager
+        ports:
+          - name: health
+            containerPort: 8081
+            protocol: TCP
         env:
           - name: NAMESPACE_LABEL
             value: ""

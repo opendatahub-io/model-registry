@@ -1,0 +1,42 @@
+# Explicit, independent Kustomize deployment profiles.
+LINT_PROFILES := registry-db controller-base controller-default catalog-base ui-istio registry-istio csi
+
+.PHONY: lint-manifests print-lint-profiles $(addprefix lint-manifests/,$(LINT_PROFILES))
+
+lint-manifests/registry-db:
+	bash ./scripts/lint-manifests.sh registry-db manifests/kustomize/overlays/db/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/overlays/db
+
+lint-manifests/controller-base:
+	bash ./scripts/lint-manifests.sh controller-base manifests/kustomize/options/controller/overlays/base/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/controller/overlays/base
+
+lint-manifests/controller-default:
+	bash ./scripts/lint-manifests.sh controller-default manifests/kustomize/options/controller/default/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/controller/default
+
+lint-manifests/catalog-base:
+	bash ./scripts/lint-manifests.sh catalog-base manifests/kustomize/options/catalog/base/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/catalog/base
+
+lint-manifests/ui-istio:
+	bash ./scripts/lint-manifests.sh ui-istio manifests/kustomize/options/ui/overlays/istio/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/ui/overlays/istio
+
+lint-manifests/registry-istio:
+	bash ./scripts/lint-manifests.sh registry-istio manifests/kustomize/options/istio/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/istio
+
+lint-manifests/csi:
+	bash ./scripts/lint-manifests.sh csi manifests/kustomize/options/csi/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/csi
+
+lint-manifests: ## Validate custom controls and all manifest profiles
+	@test -n "$(strip $(LINT_PROFILES))" || { echo "No manifest profiles configured" >&2; exit 1; }; \
+	  failed=0; bash ./tests/kube-linter/custom-checks.sh || failed=1; \
+	  for profile in $(LINT_PROFILES); do \
+	    $(MAKE) --no-print-directory lint-manifests/$$profile || failed=1; \
+	  done; exit $$failed
+
+print-lint-profiles:
+	@printf '%s\n' $(LINT_PROFILES)
