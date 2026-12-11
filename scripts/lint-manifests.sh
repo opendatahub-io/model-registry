@@ -96,6 +96,17 @@ suppressed_summary() { # <label> <file>
     "$1" "$(wc -l < "$2" | tr -d '[:space:]')"
 }
 
+# The --exclude flag overrides exclusions in the config, so merge the
+# configured exclusions before adding profile-specific ones.
+profile_excludes="${KUBE_LINTER_PROFILE_EXCLUDES:-}"
+if [ -n "$profile_excludes" ]; then
+  configured_excludes="$(env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "github.com/mikefarah/yq/v4@$yq_version" \
+    eval -r '(.checks.exclude // []) | join(",")' "$config" 2>/dev/null)" || die "cannot read configured check exclusions"
+  if [ -n "$configured_excludes" ]; then
+    profile_excludes="$configured_excludes,$profile_excludes"
+  fi
+fi
+
 # Render, filter, and lint as one stream. The renderer and the filter
 # share a pipefail subshell: together they are the render stage, so
 # PIPESTATUS still carries exactly (render, lint) and the verified stream
@@ -110,10 +121,14 @@ set +e
     env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "github.com/mikefarah/yq/v4@$yq_version" \
       eval --header-preprocess=false 'select(. != null)' -
 ) 2> "$render_err" |
-  env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "golang.stackrox.io/kube-linter/cmd/kube-linter@$kube_linter_version" lint \
-    --config "$config" --fail-if-no-objects-found --fail-on-invalid-resource \
-    --format plain --output "$text" --format sarif --output "$report" - \
-    > "$lint_err" 2>&1
+  (
+    set -- --config "$config" --fail-if-no-objects-found --fail-on-invalid-resource \
+      --format plain --output "$text" --format sarif --output "$report"
+    if [ -n "$profile_excludes" ]; then
+      set -- "$@" --exclude "$profile_excludes"
+    fi
+    env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "golang.stackrox.io/kube-linter/cmd/kube-linter@$kube_linter_version" lint "$@" -
+  ) > "$lint_err" 2>&1
 statuses=("${PIPESTATUS[@]}")
 set -e
 render_status="${statuses[0]}"

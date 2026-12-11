@@ -1,6 +1,15 @@
 # Explicit, independent Kustomize deployment profiles.
 LINT_PROFILES := registry-db controller-base controller-default catalog-base ui-istio registry-istio csi
 
+# Default to no profile exclusions, overriding inherited environment values.
+KUBE_LINTER_PROFILE_EXCLUDES :=
+export KUBE_LINTER_PROFILE_EXCLUDES
+
+# Profile-specific exceptions are documented next to the checks in
+# .kube-linter.yaml and in docs/kube-linter-assessment.md.
+lint-manifests/registry-db: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace
+lint-manifests/catalog-base: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace,read-secret-from-env-var
+
 .PHONY: lint-manifests print-lint-profiles $(addprefix lint-manifests/,$(LINT_PROFILES))
 
 lint-manifests/registry-db:
@@ -34,6 +43,7 @@ lint-manifests/csi:
 lint-manifests: ## Validate custom controls and all manifest profiles
 	@test -n "$(strip $(LINT_PROFILES))" || { echo "No manifest profiles configured" >&2; exit 1; }; \
 	  failed=0; bash ./tests/kube-linter/custom-checks.sh || failed=1; \
+	  bash ./tests/kube-linter/profile-exceptions.sh || failed=1; \
 	  for profile in $(LINT_PROFILES); do \
 	    $(MAKE) --no-print-directory lint-manifests/$$profile || failed=1; \
 	  done; exit $$failed

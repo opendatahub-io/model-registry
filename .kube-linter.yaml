@@ -64,6 +64,13 @@ checks:
     # Prevents secret exposure through environment variables (visible in logs,
     # crashes, and process listings)
     - "env-var-secret"                    # No secrets in env vars (use secretKeyRef)
+    # catalog-base excludes this check: its Deployment supplies PGUSER,
+    # PGPASSWORD, and HF_API_KEY from SecretKeyRef (catalog/base/deployment.yaml).
+    # Scope: every object in catalog-base, including future workloads. This
+    # removes environment-secret exposure warnings there; no equivalent guard
+    # is provided for that profile. Other profiles retain the check.
+    # Re-arm: remove read-secret-from-env-var from catalog-base's assignment
+    # in scripts/lint-manifests.mk.
     - "read-secret-from-env-var"          # CIS 5.4.1: Prefer mounted secrets
 
     # ===========================================================================
@@ -102,6 +109,13 @@ checks:
     # ===========================================================================
     # NAMESPACE ISOLATION
     # ===========================================================================
+    # registry-db and catalog-base exclude this check: their install guides
+    # supply the namespace using kubectl -n, which is absent from the render.
+    # Scope: all objects in those two profiles, including future workloads.
+    # This also removes detection of an explicitly default namespace there;
+    # no equivalent guard is provided for those profiles. Others retain it.
+    # Re-arm: remove use-namespace from both profile assignments in
+    # scripts/lint-manifests.mk when deployment namespaces are in the render.
     - "use-namespace"                     # CIS 5.7.1, 5.7.4: Don't use default namespace
 
     # ===========================================================================
