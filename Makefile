@@ -57,6 +57,8 @@ endif
 
 model-registry: build
 
+include scripts/lint-manifests.mk
+
 internal/converter/generated/converter.go: internal/converter/*.go
 	${GOVERTER} gen github.com/kubeflow/hub/internal/converter/
 
