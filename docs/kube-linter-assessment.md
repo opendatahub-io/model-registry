@@ -57,7 +57,7 @@ The full attributed baseline is enabled without check or object exemptions. Coun
 
 ## Findings by profile
 
-All selected roots rendered and filtered successfully. A lint status of 1 means findings; 0 means clean. Profiles overlap, so findings are not all unique.
+All selected roots rendered and filtered successfully. The underlying kube-linter exits 1 for findings and 0 when clean; the report-only wrapper does not fail for findings. Profiles overlap, so findings are not all unique.
 
 ### overlays/db — lint 1; 15 findings
 
@@ -135,7 +135,7 @@ Classification for the profile list above: missing probes, resource requirements
 - Namespace findings in roots documented with `kubectl apply -n` are render-context limitations: the external namespace is not present in the raw render. Whether and how to account for that without losing namespace coverage requires a reviewed decision.
 - `read-secret-from-env-var` identifies SecretKeyRef usage; those findings need a consumer decision based on how the containers consume credentials, not a blanket claim that references are safe.
 - `latest-tag` identifies placeholder or mutable tags; no exception is justified merely because a deployment may override one.
-- The excluded development-only standalone UI renders a cluster-admin binding for `user@example.com`; the owner chose to retain it. The required profiles do not cover that binding.
+- The excluded development-only standalone UI renders a cluster-admin binding for `user@example.com`; the owner chose to retain it. The selected profiles do not cover that binding.
 - NetworkPolicy, resource, security-context, probe, and identity findings remain unresolved; remediation and narrow exceptions need individual evidence and approval. No check or resource exemptions are proposed as already approved.
 
 ## Custom check controls
@@ -150,7 +150,7 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and six `tests/kube-linter/fixtures/{no-system-group-binding,sa-subject-namespace,sa-subject-exists}-{positive,negative}.yaml` fixtures. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
-The canonical aggregate local and CI command is `make lint-manifests`, with a single stable `kube-linter` job and no advisory downgrade. Branch protection has not yet been updated to require it. This deliberately chooses the skill recipe’s single-lane alternative to meet the requested stable required check. Existing protection requires `ci/prow/images`; the active ODH-Require-PRs ruleset requires a review. The account reports `admin: false`; requiring the new status needs suitable repository administrator access after the workflow exists.
+The canonical local and CI command is `make lint-manifests`. It reports findings without failing by default; renderer, configuration, and operational errors still fail. To fail on findings locally, run `KUBE_LINTER_FAIL_ON_FINDINGS=true make lint-manifests`. The `kube-linter` job is not a required branch-protection check. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
 
 ## Approved exclusions and scope decisions
 
@@ -159,7 +159,7 @@ The canonical aggregate local and CI command is `make lint-manifests`, with a si
 - `options/catalog/overlays/odh`: its README explicitly describes a development example.
 - `options/catalog/overlays/rhoai`: extends that development overlay; no production consumer established.
 - `options/catalog/overlays/rh-mcp`: no production consumer established; revisit when deployment evidence appears.
-- `options/ui/overlays/standalone`: used by Tilt development; the owner chose to keep its example cluster-admin binding. This binding is outside the required scope.
+- `options/ui/overlays/standalone`: used by Tilt development; the owner chose to keep its example cluster-admin binding. This binding is outside the selected scope.
 - `options/catalog/options/istio`: owner-confirmed obsolete and missing an authorization policy. Its routing and authorization resources are not linted; the catalog README still references it.
 - Demo/e2e fixtures, development infrastructure, samples, externally owned operator templates, and generated release copies are not independent production sources. The optional skill-catalog-settings component is not composed into any selected root.
 
@@ -169,7 +169,7 @@ Unverified exclusions are coverage limits, not proof that a profile is never dep
 
 ### Kustomize render inputs
 
-Inputs are recursively referenced existing files; generator env files are names only, with no values. These roots were approved for required coverage.
+Inputs are recursively referenced existing files; generator env files are names only, with no values. These roots were approved for coverage.
 57 distinct referenced files across 7 approved profiles.
 
 ### overlays/db

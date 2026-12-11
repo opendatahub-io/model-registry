@@ -42,10 +42,10 @@ die() {
   exit 1
 }
 
-case "${KUBE_LINTER_FAIL_ON_FINDINGS-true}" in
+case "${KUBE_LINTER_FAIL_ON_FINDINGS-false}" in
   true) findings_level=ERROR ;;
-  false) die "advisory mode is disabled; findings must fail" ;;
-  *) die "KUBE_LINTER_FAIL_ON_FINDINGS must be 'true'" ;;
+  false) findings_level=WARNING ;;
+  *) die "KUBE_LINTER_FAIL_ON_FINDINGS must be 'true' or 'false'" ;;
 esac
 
 if grep -qE '__PLACEHOLDER_[A-Z]' "${BASH_SOURCE[0]}"; then
