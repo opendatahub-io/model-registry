@@ -57,7 +57,7 @@ The full attributed baseline is enabled without check or object exemptions. Coun
 
 ## Findings by profile
 
-All selected roots rendered and filtered successfully. The underlying kube-linter exits 1 for findings and 0 when clean; the report-only wrapper does not fail for findings. Profiles overlap, so findings are not all unique.
+All selected roots rendered and filtered successfully. The underlying kube-linter and the default wrapper fail on findings. Profiles overlap, so findings are not all unique.
 
 ### overlays/db — lint 1; 15 findings
 
@@ -150,7 +150,7 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and six `tests/kube-linter/fixtures/{no-system-group-binding,sa-subject-namespace,sa-subject-exists}-{positive,negative}.yaml` fixtures. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
-The canonical local and CI command is `make lint-manifests`. It reports findings without failing by default; renderer, configuration, and operational errors still fail. To fail on findings locally, run `KUBE_LINTER_FAIL_ON_FINDINGS=true make lint-manifests`. The `kube-linter` job is not a required branch-protection check. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
+The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. The currently selected checks report 44 findings, so the workflow remains red until they are resolved or individually dispositioned. The `kube-linter` job is not yet a required branch-protection check; enabling it requires repository administrator access. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
 
 ## Approved exclusions and scope decisions
 

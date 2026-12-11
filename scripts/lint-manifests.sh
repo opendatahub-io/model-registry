@@ -42,7 +42,7 @@ die() {
   exit 1
 }
 
-case "${KUBE_LINTER_FAIL_ON_FINDINGS-false}" in
+case "${KUBE_LINTER_FAIL_ON_FINDINGS-true}" in
   true) findings_level=ERROR ;;
   false) findings_level=WARNING ;;
   *) die "KUBE_LINTER_FAIL_ON_FINDINGS must be 'true' or 'false'" ;;
