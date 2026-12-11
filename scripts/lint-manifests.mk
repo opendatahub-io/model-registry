@@ -7,8 +7,11 @@ export KUBE_LINTER_PROFILE_EXCLUDES
 
 # Profile-specific exceptions are documented next to the checks in
 # .kube-linter.yaml and in docs/kube-linter-assessment.md.
-lint-manifests/registry-db: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace
-lint-manifests/catalog-base: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace,read-secret-from-env-var
+lint-manifests/registry-db: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace,default-service-account,no-liveness-probe,no-read-only-root-fs,non-isolated-pod,unset-cpu-requirements,unset-memory-requirements,latest-tag
+lint-manifests/controller-base: KUBE_LINTER_PROFILE_EXCLUDES := latest-tag,no-read-only-root-fs,non-isolated-pod
+lint-manifests/controller-default: KUBE_LINTER_PROFILE_EXCLUDES := latest-tag,no-read-only-root-fs,non-isolated-pod
+lint-manifests/catalog-base: KUBE_LINTER_PROFILE_EXCLUDES := use-namespace,read-secret-from-env-var,default-service-account,no-liveness-probe,no-readiness-probe,no-read-only-root-fs,non-isolated-pod,unset-cpu-requirements,unset-memory-requirements,latest-tag
+lint-manifests/ui-istio: KUBE_LINTER_PROFILE_EXCLUDES := latest-tag,no-read-only-root-fs,non-isolated-pod
 
 .PHONY: lint-manifests print-lint-profiles $(addprefix lint-manifests/,$(LINT_PROFILES))
 

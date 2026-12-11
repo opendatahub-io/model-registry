@@ -35,6 +35,14 @@ checks:
     - "docker-sock"                       # No docker.sock mount (container escape)
     - "sensitive-host-mounts"             # No mounting /, /etc, /sys, /proc, etc.
     - "writable-host-mount"               # Host mounts must be readOnly
+    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
+    # The rendered workload containers omit readOnlyRootFilesystem. The owner
+    # requested no changes to deployment behavior; writable root filesystems are
+    # not proven necessary or safe. This excludes the check for every object in
+    # those profiles, including future objects; there is no equivalent guard
+    # there.
+    # Re-arm: remove no-read-only-root-fs from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "no-read-only-root-fs"              # Enforce readOnlyRootFilesystem
     # Fixture-proven on v0.8.3: silent when a container declares no
     # capabilities stanza at all; fires only on a declared stanza —
@@ -76,6 +84,14 @@ checks:
     # ===========================================================================
     # SERVICE ACCOUNT SECURITY
     # ===========================================================================
+    # Profile exceptions: registry-db and catalog-base.
+    # The rendered registry database, catalog server, and catalog database do not
+    # declare dedicated service accounts. The owner requested no identity changes;
+    # effective runtime permissions are unknown. This suppresses
+    # default-service-account warnings for every object in those profiles,
+    # including future objects; no equivalent guard is established there.
+    # Re-arm: remove default-service-account from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "default-service-account"           # Don't use default SA (create dedicated)
     - "non-existent-service-account"      # Validate SA exists
 
@@ -85,12 +101,36 @@ checks:
     - "privileged-ports"                  # No ports < 1024 (require root)
     - "ssh-port"                          # Flag SSH exposure (port 22)
     - "exposed-services"                  # No NodePort/LoadBalancer (use Ingress)
+    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
+    # No matching NetworkPolicy appears in these renders. External platform
+    # policies are not established by this assessment. The owner requested no
+    # deployment-policy changes. This suppresses missing-network-isolation
+    # warnings for every object in those profiles, including future objects; no
+    # equivalent guard is established there.
+    # Re-arm: remove non-isolated-pod from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "non-isolated-pod"                  # Require NetworkPolicy
 
     # ===========================================================================
     # RELIABILITY & AVAILABILITY
     # ===========================================================================
+    # Profile exceptions: registry-db and catalog-base.
+    # The rendered MySQL and PostgreSQL workloads do not declare liveness probes.
+    # The owner requested no deployment behavior changes; runtime health is not
+    # established. This suppresses missing-liveness warnings for every object in
+    # those profiles, including future objects; no equivalent guard is established
+    # there.
+    # Re-arm: remove no-liveness-probe from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "no-liveness-probe"                 # Require liveness probes
+    # Profile exceptions: catalog-base.
+    # The rendered catalog PostgreSQL workload does not declare a readiness probe.
+    # The owner requested no deployment behavior changes; runtime readiness is not
+    # established. This suppresses missing-readiness warnings for every object in
+    # that profile, including future objects; no equivalent guard is established
+    # there.
+    # Re-arm: remove no-readiness-probe from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "no-readiness-probe"                # Require readiness probes
     # Probe ports must be declared by the container (container.ports). The API
     # accepts probes targeting undeclared ports — runtime-works-today,
@@ -103,7 +143,23 @@ checks:
     # names are NOT validated against Service ports in v0.8.3. Clean on the
     # feast module-operator rhoai render.
     - "dangling-servicemonitor"            # ServiceMonitor must resolve to a Service
+    # Profile exceptions: registry-db and catalog-base.
+    # The registry and catalog server and database manifests omit CPU requests.
+    # Values vary by deployment; no external injection is proven for these
+    # standalone profiles. This suppresses missing-CPU-requirement warnings for
+    # every object in those profiles, including future objects; no equivalent
+    # guard is established there.
+    # Re-arm: remove unset-cpu-requirements from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "unset-cpu-requirements"            # Require CPU requests/limits
+    # Profile exceptions: registry-db and catalog-base.
+    # The registry and catalog server and database manifests omit memory limits.
+    # Values vary by deployment; no external injection is proven for these
+    # standalone profiles. This suppresses missing-memory-requirement warnings for
+    # every object in those profiles, including future objects; no equivalent
+    # guard is established there.
+    # Re-arm: remove unset-memory-requirements from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "unset-memory-requirements"         # Require memory requests/limits
 
     # ===========================================================================
@@ -142,6 +198,14 @@ checks:
     #     template: "latest-tag"
     #     params:
     #       BlockList: ["latest", "odh-stable"]
+    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
+    # The current renders use latest tags. The release instructions update some
+    # image references, but this does not prove all deployed images are pinned.
+    # This suppresses mutable-image-tag warnings for every object in those
+    # profiles, including future objects; no equivalent guard is established
+    # there.
+    # Re-arm: remove latest-tag from those profile assignments
+    # in scripts/lint-manifests.mk.
     - "latest-tag"                        # No 'latest' tag (use immutable tags)
 
 customChecks:

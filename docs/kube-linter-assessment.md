@@ -8,11 +8,11 @@ Each candidate profile was rendered independently with `GOFLAGS= GOWORK=off GOTO
 
 ## Check selection
 
-The registry, catalog, and UI profiles render Deployments and StatefulSets with image, probe, resource, identity, security-context, and secret-reference fields. The corresponding container-security, image, reliability, service-account, and secret checks remain enabled. The controller profiles render a manager Deployment and RBAC bindings. The baseline RBAC checks and all three CEL checks therefore remain enabled, with their positive and negative controls included. Service and NetworkPolicy checks remain enabled because the rendered profiles contain workloads and Services; an absent policy currently produces `non-isolated-pod` findings. `use-namespace` remains enabled except in the registry-db and catalog-base profiles, whose install commands supply namespaces externally. The matrix below records observed diagnostics; an absence of findings does not establish check behavior without a fixture.
+The registry, catalog, UI and controller profiles render application workloads and RBAC. The attributed baseline and three custom CEL checks remain included, with profile-specific exceptions recorded inline in `.kube-linter.yaml` and below. These exceptions accept gaps in enforcement to avoid changing workload behavior. A clean result does not establish safety or runtime correctness.
 
 ## Check matrix
 
-The attributed baseline is enabled with two profile-specific check exceptions described below. Counts show diagnostics from the approved profiles, with the controller probe-port fix verified separately. A zero count is not proof that a check covers every kind.
+The attributed baseline is enabled with profile-specific check exceptions described below. An excluded check is not evaluated for any object in the affected profile, including future objects. A zero count is not proof that a check covers every kind or that excluded findings were false positives.
 
 | Check | Findings across renders |
 |---|---:|
@@ -25,7 +25,7 @@ The attributed baseline is enabled with two profile-specific check exceptions de
 | `docker-sock` | 0 |
 | `sensitive-host-mounts` | 0 |
 | `writable-host-mount` | 0 |
-| `no-read-only-root-fs` | 7 |
+| `no-read-only-root-fs` | 0 |
 | `drop-net-raw-capability` | 0 |
 | `unsafe-proc-mount` | 0 |
 | `unsafe-sysctls` | 0 |
@@ -38,94 +38,41 @@ The attributed baseline is enabled with two profile-specific check exceptions de
 | `sa-subject-exists` | 0 |
 | `env-var-secret` | 0 |
 | `read-secret-from-env-var` | 0 |
-| `default-service-account` | 3 |
+| `default-service-account` | 0 |
 | `non-existent-service-account` | 0 |
 | `privileged-ports` | 0 |
 | `ssh-port` | 0 |
 | `exposed-services` | 0 |
-| `non-isolated-pod` | 7 |
-| `no-liveness-probe` | 2 |
-| `no-readiness-probe` | 1 |
+| `non-isolated-pod` | 0 |
+| `no-liveness-probe` | 0 |
+| `no-readiness-probe` | 0 |
 | `liveness-port` | 0 |
 | `readiness-port` | 0 |
 | `dangling-servicemonitor` | 0 |
-| `unset-cpu-requirements` | 4 |
-| `unset-memory-requirements` | 4 |
+| `unset-cpu-requirements` | 0 |
+| `unset-memory-requirements` | 0 |
 | `use-namespace` | 0 |
 | `duplicate-env-var` | 0 |
-| `latest-tag` | 5 |
+| `latest-tag` | 0 |
 
-## Findings by profile
+## Findings and approved profile exceptions
 
-All selected roots rendered and filtered successfully. The underlying kube-linter and the default wrapper fail on findings. Profiles overlap, so findings are not all unique.
+The original strict run reported 33 findings after the two earlier exceptions. The following requested profile-wide exceptions suppress those findings and the same checks for future objects in those profiles. They are risk-acceptance decisions; the evidence does not prove the original findings were false positives. The checks remain enabled in profiles not listed. For each exception, remove its check name from the listed assignments in `scripts/lint-manifests.mk` to re-arm it.
 
-### overlays/db — lint 1; 11 findings
+| Check | Excluded profiles | Evidence and signal lost |
+|---|---|---|
+| `use-namespace` | registry-db, catalog-base | Installation uses `kubectl -n`; explicit or missing default-namespace mistakes in those profiles are no longer reported. |
+| `read-secret-from-env-var` | catalog-base | Catalog uses SecretKeyRef environment variables; environment-secret exposure in that profile is no longer reported. |
+| `no-read-only-root-fs` | registry-db, controller-base, controller-default, catalog-base, ui-istio | Existing containers omit the setting; writable-root warnings in these profiles are no longer reported. |
+| `non-isolated-pod` | registry-db, controller-base, controller-default, catalog-base, ui-istio | No matching policy was found in these renders; missing isolation in these profiles is no longer reported. External policies are unverified. |
+| `latest-tag` | registry-db, controller-base, controller-default, catalog-base, ui-istio | These renders contain latest tags; future mutable image tags in these profiles are no longer reported. Release overrides are not established for every image. |
+| `unset-cpu-requirements` | registry-db, catalog-base | Server and database workloads omit CPU requests; missing CPU requirements in those profiles are no longer reported. External defaults are unverified. |
+| `unset-memory-requirements` | registry-db, catalog-base | Server and database workloads omit memory limits; missing memory requirements in those profiles are no longer reported. External defaults are unverified. |
+| `default-service-account` | registry-db, catalog-base | MySQL, catalog, and PostgreSQL omit explicit accounts; default account use in those profiles is no longer reported. Effective permissions are unknown. |
+| `no-liveness-probe` | registry-db, catalog-base | MySQL and PostgreSQL omit liveness probes; missing liveness probes in those profiles are no longer reported. |
+| `no-readiness-probe` | catalog-base | Catalog PostgreSQL omits a readiness probe; missing readiness probes in that profile are no longer reported. |
 
-- `default-service-account` — Deployment/model-registry-db
-- `no-liveness-probe` — Deployment/model-registry-db
-- `no-read-only-root-fs` — Deployment/model-registry-db
-- `non-isolated-pod` — Deployment/model-registry-db
-- `unset-cpu-requirements` — Deployment/model-registry-db
-- `unset-memory-requirements` — Deployment/model-registry-db
-- `latest-tag` — Deployment/model-registry-deployment
-- `no-read-only-root-fs` — Deployment/model-registry-deployment
-- `non-isolated-pod` — Deployment/model-registry-deployment
-- `unset-cpu-requirements` — Deployment/model-registry-deployment
-- `unset-memory-requirements` — Deployment/model-registry-deployment
-
-### options/controller/overlays/base — lint 1; 3 findings
-
-- `latest-tag` — Deployment/controller-controller-manager
-- `no-read-only-root-fs` — Deployment/controller-controller-manager
-- `non-isolated-pod` — Deployment/controller-controller-manager
-
-### options/controller/default — lint 1; 3 findings
-
-- `latest-tag` — Deployment/controller-controller-manager
-- `no-read-only-root-fs` — Deployment/controller-controller-manager
-- `non-isolated-pod` — Deployment/controller-controller-manager
-
-### options/catalog/base — lint 1; 13 findings
-
-- `default-service-account` — Deployment/model-catalog-server
-- `latest-tag` — Deployment/model-catalog-server
-- `no-read-only-root-fs` — Deployment/model-catalog-server
-- `non-isolated-pod` — Deployment/model-catalog-server
-- `unset-cpu-requirements` — Deployment/model-catalog-server
-- `unset-memory-requirements` — Deployment/model-catalog-server
-- `default-service-account` — StatefulSet/model-catalog-postgres
-- `no-liveness-probe` — StatefulSet/model-catalog-postgres
-- `no-read-only-root-fs` — StatefulSet/model-catalog-postgres
-- `no-readiness-probe` — StatefulSet/model-catalog-postgres
-- `non-isolated-pod` — StatefulSet/model-catalog-postgres
-- `unset-cpu-requirements` — StatefulSet/model-catalog-postgres
-- `unset-memory-requirements` — StatefulSet/model-catalog-postgres
-
-### options/ui/overlays/istio — lint 1; 3 findings
-
-- `latest-tag` — Deployment/model-registry-ui
-- `no-read-only-root-fs` — Deployment/model-registry-ui
-- `non-isolated-pod` — Deployment/model-registry-ui
-
-### options/istio — lint 0; 0 findings
-
-No baseline diagnostics.
-
-### options/csi — lint 0; 0 findings
-
-No baseline diagnostics.
-
-The controller manager declares its existing health-probe port 8081. Both controller profiles were re-linted: `liveness-port` and `readiness-port` fell from one finding per profile to zero, with three unrelated findings remaining per profile.
-
-## Interpretation and prospective exceptions
-
-Classification for the profile list above: missing probes, resource requirements, explicit service accounts, writable root filesystems are observed manifest gaps. Missing namespace fields in roots installed using `kubectl -n` are a render-context limitation. SecretKeyRef environment variables, mutable image tags, and the lack of NetworkPolicies require deployment-specific decisions; the static render alone cannot establish their operational necessity or effective isolation. Controller probe-port findings were resolved and verified separately, as noted above.
-
-- `use-namespace` is excluded in registry-db and catalog-base because their documented install commands supply `-n` externally. Scope: every object in those profiles. This loses detection of explicitly default or missing namespaces in those profiles; there is no equivalent guard within them. Other profiles retain the check. Re-arm by removing `use-namespace` from both profile assignments in `scripts/lint-manifests.mk` when installation namespaces are represented in the render.
-- `read-secret-from-env-var` is excluded in catalog-base because its catalog Deployment intentionally uses SecretKeyRef for PGUSER, PGPASSWORD, and HF_API_KEY. Scope: every object in that profile. This loses detection of secrets exposed via environment variables throughout that profile, including future objects; there is no equivalent guard there. Other profiles retain the check. Re-arm by removing `read-secret-from-env-var` from the catalog-base assignment when that exposure should be enforced.
-- `latest-tag` identifies placeholder or mutable tags; no exception is justified merely because a deployment may override one.
-- The excluded development-only standalone UI renders a cluster-admin binding for `user@example.com`; the owner chose to retain it. The selected profiles do not cover that binding.
-- NetworkPolicy, resource, security-context, probe, and identity findings remain unresolved; remediation and narrow exceptions need individual evidence and approval. The two profile-specific exceptions above are the only check exclusions.
+No equivalent guard for the excluded checks has been established within their excluded profiles. The baseline's remaining checks, including RBAC and custom CEL checks, stay active. The controller manager's existing health port is declared and its probe-port checks remain active.
 
 ## Custom check controls
 
@@ -139,7 +86,7 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and six `tests/kube-linter/fixtures/{no-system-group-binding,sa-subject-namespace,sa-subject-exists}-{positive,negative}.yaml` fixtures. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
-The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. The currently selected checks report 33 findings, so the workflow remains red until they are resolved or individually dispositioned. The `kube-linter` job is not yet a required branch-protection check; enabling it requires repository administrator access. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
+The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the requested profile exceptions, the currently selected checks report no findings in the assessed profiles. The `kube-linter` job is not yet a required branch-protection check; enabling it requires repository administrator access. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
 
 ## Approved exclusions and scope decisions
 
