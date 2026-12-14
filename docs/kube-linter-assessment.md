@@ -14,7 +14,7 @@ The registry, catalog, UI and controller profiles render application workloads a
 
 The attributed baseline is enabled with profile-specific check exceptions described below. An excluded check is not evaluated for any object in the affected profile, including future objects. A zero count is not proof that a check covers every kind or that excluded findings were false positives.
 
-| Check | Findings across renders |
+| Check | Findings after profile exceptions |
 |---|---:|
 | `privileged-container` | 0 |
 | `privilege-escalation-container` | 0 |
@@ -57,7 +57,31 @@ The attributed baseline is enabled with profile-specific check exceptions descri
 
 ## Findings and approved profile exceptions
 
-The original strict run reported 33 findings after the two earlier exceptions. The following requested profile-wide exceptions suppress those findings and the same checks for future objects in those profiles. They are risk-acceptance decisions; the evidence does not prove the original findings were false positives. The checks remain enabled in profiles not listed. For each exception, remove its check name from the listed assignments in `scripts/lint-manifests.mk` to re-arm it.
+With profile exceptions disabled, kube-linter v0.8.3 reports 44 findings across seven profiles. Reproduce these diagnostics with `make lint-manifests/<profile> KUBE_LINTER_PROFILE_EXCLUDES=` for each profile listed by `make -s print-lint-profiles`. The first two exceptions cover 11 of those findings. The later exceptions cover the other 33. `registry-istio` and `csi` report zero in both runs.
+
+Each row identifies the affected rendered resource, the check results and their classification. The two controller profiles produce separate findings for the same resource. Registry and catalog resources have no namespace in the render. Controller and UI resources render in `kubeflow`.
+
+| Profile | Rendered resource | Check and evidence | Classification | Count |
+|---|---|---|---|---:|
+| `registry-db` | `Service/model-registry-db` | `use-namespace`. The render omits the namespace and the [install command](../manifests/kustomize/README.md#kubeflow-central-dashboard-installation) supplies it with `-n`. | Render limitation | 1 |
+| `registry-db` | `Service/model-registry-service` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `registry-db` | `Deployment/model-registry-db` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `registry-db` | `Deployment/model-registry-db` | `default-service-account`, `no-liveness-probe`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The [MySQL pod template](../manifests/kustomize/overlays/db/model-registry-db-deployment.yaml) omits an explicit service account, liveness probe, read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 6 |
+| `registry-db` | `Deployment/model-registry-deployment` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `registry-db` | `Deployment/model-registry-deployment` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The [registry container](../manifests/kustomize/base/model-registry-deployment.yaml) uses `quay.io/opendatahub/model-registry:latest` and omits a read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 5 |
+| `controller-base` | `Deployment/controller-controller-manager` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The [manager container](../manifests/kustomize/options/controller/manager/manager.yaml) uses `ghcr.io/kubeflow/hub/controller:latest` and omits a read-only root. The [default Kustomization](../manifests/kustomize/options/controller/default/kustomization.yaml) leaves the metrics policy opt-in. | Observed manifest gaps | 3 |
+| `controller-default` | `Deployment/controller-controller-manager` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The installer root renders the same image and security context with no matching NetworkPolicy. | Observed manifest gaps | 3 |
+| `catalog-base` | `Service/model-catalog` | `use-namespace`. The [install command](../manifests/kustomize/options/catalog/README.md#deployment) supplies it with `-n`. | Render limitation | 1 |
+| `catalog-base` | `Service/model-catalog-postgres` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `catalog-base` | `Deployment/model-catalog-server` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `catalog-base` | `Deployment/model-catalog-server` | `read-secret-from-env-var`. The [catalog container](../manifests/kustomize/options/catalog/base/deployment.yaml) uses `secretKeyRef` for `PGUSER`, `PGPASSWORD`, and the optional `HF_API_KEY`, one finding per variable. | Expected configuration | 3 |
+| `catalog-base` | `Deployment/model-catalog-server` | `default-service-account`, `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The catalog container uses `ghcr.io/kubeflow/hub/server:latest`. The pod template omits an explicit service account, read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 6 |
+| `catalog-base` | `StatefulSet/model-catalog-postgres` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
+| `catalog-base` | `StatefulSet/model-catalog-postgres` | `default-service-account`, `no-liveness-probe`, `no-readiness-probe`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The [PostgreSQL pod template](../manifests/kustomize/options/catalog/base/postgres-statefulset.yaml) omits an explicit service account, both probes, read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 7 |
+| `ui-istio` | `Deployment/model-registry-ui` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The [UI base](../manifests/kustomize/options/ui/base/kustomization.yaml) sets `ghcr.io/kubeflow/hub/ui:latest`. The [container](../manifests/kustomize/options/ui/base/model-registry-ui-deployment.yaml) omits a read-only root and the profile renders no matching NetworkPolicy. | Observed manifest gaps | 3 |
+| | | **Total** | | **44** |
+
+The profile exceptions accept the coverage loss described below. External defaults, image overrides and network policies remain unverified. To restore a check, remove its name from the listed profile assignments in `scripts/lint-manifests.mk`.
 
 | Check | Excluded profiles | Evidence and signal lost |
 |---|---|---|
@@ -76,7 +100,7 @@ No equivalent guard for the excluded checks has been established within their ex
 
 ## Custom check controls
 
-The positive and negative custom-check controls run against the consumer config through `make lint-manifests`. Each positive control emitted exactly one finding for its check and exited nonzero; each negative control stayed clean. Profile-exception fixture controls verify the two exclusions remain scoped and preserve pre-existing global exclusions.
+The positive and negative custom-check controls run against the consumer config through `make lint-manifests`. Each positive control emitted exactly one finding for its check and exited nonzero; each negative control stayed clean. Profile-exception fixture controls verify that the exclusions remain scoped and preserve pre-existing global exclusions.
 
 ## Coverage limits
 
@@ -86,7 +110,9 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and six `tests/kube-linter/fixtures/{no-system-group-binding,sa-subject-namespace,sa-subject-exists}-{positive,negative}.yaml` fixtures. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
-The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the requested profile exceptions, the currently selected checks report no findings in the assessed profiles. The `kube-linter` job is not yet a required branch-protection check; enabling it requires repository administrator access. Existing protection requires `ci/prow/images` and the active ODH-Require-PRs ruleset requires a review.
+The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the requested profile exceptions, the currently selected checks report no findings in the assessed profiles.
+
+The required status check is still pending. After the workflow reaches `opendatahub-io/model-registry:main` and registers a successful run there, a repository administrator must add `kube-linter` from GitHub Actions to the required status checks for `main`. Keep the existing `ci/prow/images` requirement and the review ruleset. Verify that both check names appear in branch protection and that a new PR targeting `main` shows `kube-linter` as required. See the [GitHub branch protection instructions](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule).
 
 ## Approved exclusions and scope decisions
 
