@@ -87,7 +87,7 @@ func TestSecurityScansEndpoint(t *testing.T) {
 						{Name: "subject.id", StringValue: new("sha256:" + variant)},
 						{Name: "subject.label", StringValue: new("ModelCar")},
 						{Name: "schema_version", IntValue: new(int32(1))},
-						{Name: "metrics", ByteValue: new([]byte(`[{"label":"critical","value":1,"lower_is_better":true},{"label":"score","value":0.5,"lower_is_better":false},{"label":"unknown","value":0,"lower_is_better":null},{"label":"packages","value":"23","lower_is_better":null},{"label":"large","value":9007199254740993,"lower_is_better":true},{"label":"negative","value":-2,"lower_is_better":null},{"label":"decimal","value":0.125,"lower_is_better":null},{"label":"exponent","value":1e10,"lower_is_better":null},{"label":"empty","value":"","lower_is_better":null}]`))},
+						{Name: "metrics", ByteValue: new([]byte(`[{"label":"critical","value":1,"lower_is_better":true,"key":"critical","numeric_value":1,"numeric_total":10},{"label":"score","value":0.5,"lower_is_better":false},{"label":"unknown","value":0,"lower_is_better":null},{"label":"packages","value":"23","lower_is_better":null},{"label":"large","value":9007199254740993,"lower_is_better":true},{"label":"negative","value":-2,"lower_is_better":null},{"label":"decimal","value":0.125,"lower_is_better":null},{"label":"exponent","value":1e10,"lower_is_better":null},{"label":"empty","value":"","lower_is_better":null}]`))},
 					},
 				}, parent.GetID())
 				require.NoError(t, err)
@@ -179,7 +179,7 @@ func TestSecurityScansEndpoint(t *testing.T) {
                 "scanned_at":"2026-12-03T12:34:56Z", "summary":"Scan complete",
                 "subject":{"kind":"artifact","id":"sha256:amd64","label":"ModelCar"},
                 "metrics":[
-                    {"label":"critical","value":"1","lower_is_better":true},
+                    {"label":"critical","value":"1","lower_is_better":true,"key":"critical","numeric_value":1,"numeric_total":10},
                     {"label":"score","value":"0.5","lower_is_better":false},
                     {"label":"unknown","value":"0","lower_is_better":null},
                     {"label":"packages","value":"23","lower_is_better":null},

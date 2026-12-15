@@ -19,9 +19,15 @@ var _ MappedNullable = &SecurityScanMetric{}
 
 // SecurityScanMetric A metric reported by a security scanner.
 type SecurityScanMetric struct {
-	Label string `json:"label"`
+	// Stable scanner-specific metric identifier, when provided.
+	Key   NullableString `json:"key,omitempty" validate:"regexp=^[a-z][a-z0-9_]*$"`
+	Label string         `json:"label"`
 	// Metric value formatted as a string.
 	Value string `json:"value"`
+	// Nonnegative numeric metric value, when provided by the scan summary.
+	NumericValue NullableInt64 `json:"numeric_value,omitempty"`
+	// Nonnegative denominator for the numeric value, when applicable.
+	NumericTotal NullableInt64 `json:"numeric_total,omitempty"`
 	// Whether a smaller value is better, or null if unspecified.
 	LowerIsBetter NullableBool `json:"lower_is_better"`
 }
@@ -46,6 +52,49 @@ func NewSecurityScanMetric(label string, value string, lowerIsBetter NullableBoo
 func NewSecurityScanMetricWithDefaults() *SecurityScanMetric {
 	this := SecurityScanMetric{}
 	return &this
+}
+
+// GetKey returns the Key field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *SecurityScanMetric) GetKey() string {
+	if o == nil || IsNil(o.Key.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.Key.Get()
+}
+
+// GetKeyOk returns a tuple with the Key field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *SecurityScanMetric) GetKeyOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.Key.Get(), o.Key.IsSet()
+}
+
+// HasKey returns a boolean if a field has been set.
+func (o *SecurityScanMetric) HasKey() bool {
+	if o != nil && o.Key.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetKey gets a reference to the given NullableString and assigns it to the Key field.
+func (o *SecurityScanMetric) SetKey(v string) {
+	o.Key.Set(&v)
+}
+
+// SetKeyNil sets the value for Key to be an explicit nil
+func (o *SecurityScanMetric) SetKeyNil() {
+	o.Key.Set(nil)
+}
+
+// UnsetKey ensures that no value is present for Key, not even an explicit nil
+func (o *SecurityScanMetric) UnsetKey() {
+	o.Key.Unset()
 }
 
 // GetLabel returns the Label field value
@@ -96,6 +145,92 @@ func (o *SecurityScanMetric) SetValue(v string) {
 	o.Value = v
 }
 
+// GetNumericValue returns the NumericValue field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *SecurityScanMetric) GetNumericValue() int64 {
+	if o == nil || IsNil(o.NumericValue.Get()) {
+		var ret int64
+		return ret
+	}
+	return *o.NumericValue.Get()
+}
+
+// GetNumericValueOk returns a tuple with the NumericValue field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *SecurityScanMetric) GetNumericValueOk() (*int64, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.NumericValue.Get(), o.NumericValue.IsSet()
+}
+
+// HasNumericValue returns a boolean if a field has been set.
+func (o *SecurityScanMetric) HasNumericValue() bool {
+	if o != nil && o.NumericValue.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetNumericValue gets a reference to the given NullableInt64 and assigns it to the NumericValue field.
+func (o *SecurityScanMetric) SetNumericValue(v int64) {
+	o.NumericValue.Set(&v)
+}
+
+// SetNumericValueNil sets the value for NumericValue to be an explicit nil
+func (o *SecurityScanMetric) SetNumericValueNil() {
+	o.NumericValue.Set(nil)
+}
+
+// UnsetNumericValue ensures that no value is present for NumericValue, not even an explicit nil
+func (o *SecurityScanMetric) UnsetNumericValue() {
+	o.NumericValue.Unset()
+}
+
+// GetNumericTotal returns the NumericTotal field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *SecurityScanMetric) GetNumericTotal() int64 {
+	if o == nil || IsNil(o.NumericTotal.Get()) {
+		var ret int64
+		return ret
+	}
+	return *o.NumericTotal.Get()
+}
+
+// GetNumericTotalOk returns a tuple with the NumericTotal field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *SecurityScanMetric) GetNumericTotalOk() (*int64, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.NumericTotal.Get(), o.NumericTotal.IsSet()
+}
+
+// HasNumericTotal returns a boolean if a field has been set.
+func (o *SecurityScanMetric) HasNumericTotal() bool {
+	if o != nil && o.NumericTotal.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetNumericTotal gets a reference to the given NullableInt64 and assigns it to the NumericTotal field.
+func (o *SecurityScanMetric) SetNumericTotal(v int64) {
+	o.NumericTotal.Set(&v)
+}
+
+// SetNumericTotalNil sets the value for NumericTotal to be an explicit nil
+func (o *SecurityScanMetric) SetNumericTotalNil() {
+	o.NumericTotal.Set(nil)
+}
+
+// UnsetNumericTotal ensures that no value is present for NumericTotal, not even an explicit nil
+func (o *SecurityScanMetric) UnsetNumericTotal() {
+	o.NumericTotal.Unset()
+}
+
 // GetLowerIsBetter returns the LowerIsBetter field value
 // If the value is explicit nil, the zero value for bool will be returned
 func (o *SecurityScanMetric) GetLowerIsBetter() bool {
@@ -132,8 +267,17 @@ func (o SecurityScanMetric) MarshalJSON() ([]byte, error) {
 
 func (o SecurityScanMetric) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if o.Key.IsSet() {
+		toSerialize["key"] = o.Key.Get()
+	}
 	toSerialize["label"] = o.Label
 	toSerialize["value"] = o.Value
+	if o.NumericValue.IsSet() {
+		toSerialize["numeric_value"] = o.NumericValue.Get()
+	}
+	if o.NumericTotal.IsSet() {
+		toSerialize["numeric_total"] = o.NumericTotal.Get()
+	}
 	toSerialize["lower_is_better"] = o.LowerIsBetter.Get()
 	return toSerialize, nil
 }

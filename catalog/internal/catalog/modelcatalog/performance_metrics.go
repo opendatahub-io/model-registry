@@ -284,6 +284,9 @@ type securityScanMetric struct {
 	Label         string          `json:"label"`
 	Value         json.RawMessage `json:"value"`
 	LowerIsBetter *bool           `json:"lower_is_better"`
+	Key           *string         `json:"key,omitempty"`
+	NumericValue  *int64          `json:"numeric_value,omitempty"`
+	NumericTotal  *int64          `json:"numeric_total,omitempty"`
 }
 
 // securityScanResult is one scanner x variant x subject entry from a model's
@@ -310,6 +313,8 @@ type securityScanReport struct {
 // understands. Unknown versions skip the model's report (with a log) rather
 // than storing data this code may map incorrectly.
 var knownSecurityScanSchemaVersions = map[int]bool{1: true}
+
+var securityScanMetricKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // knownSecurityScanSubjectKinds lists the accepted subject.kind values.
 var knownSecurityScanSubjectKinds = map[string]bool{
@@ -366,6 +371,15 @@ func (r *securityScanReport) validate(expectedModelID string) error {
 		for j, metric := range result.Metrics {
 			if strings.TrimSpace(metric.Label) == "" {
 				return fmt.Errorf("scan_results[%d].metrics[%d]: missing label", i, j)
+			}
+			if metric.Key != nil && (len(*metric.Key) > 64 || !securityScanMetricKeyPattern.MatchString(*metric.Key)) {
+				return fmt.Errorf("scan_results[%d].metrics[%d]: invalid key", i, j)
+			}
+			if metric.NumericValue != nil && *metric.NumericValue < 0 {
+				return fmt.Errorf("scan_results[%d].metrics[%d]: negative numeric_value", i, j)
+			}
+			if metric.NumericTotal != nil && *metric.NumericTotal < 0 {
+				return fmt.Errorf("scan_results[%d].metrics[%d]: negative numeric_total", i, j)
 			}
 			var value any
 			decoder := json.NewDecoder(bytes.NewReader(metric.Value))

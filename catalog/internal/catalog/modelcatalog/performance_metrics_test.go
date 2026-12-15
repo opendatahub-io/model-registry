@@ -2311,7 +2311,7 @@ const validSecurityScanJSON = `{
       "summary": "3 CVEs found",
       "subject": {"kind": "model", "id": "sha256:abc123", "label": "ModelCar image manifest"},
       "metrics": [
-        {"label": "critical", "value": 1, "lower_is_better": true},
+        {"key": "critical", "label": "critical", "value": 1, "numeric_value": 1, "numeric_total": 3, "lower_is_better": true},
         {"label": "high", "value": 2, "lower_is_better": true},
         {"label": "unspecified_direction", "value": 0}
       ]
@@ -2351,6 +2351,9 @@ func TestParseSecurityScanFile(t *testing.T) {
 		}
 		if len(first.Metrics) != 3 {
 			t.Errorf("expected 3 metrics, got %d", len(first.Metrics))
+		}
+		if first.Metrics[0].Key == nil || *first.Metrics[0].Key != "critical" || first.Metrics[0].NumericValue == nil || *first.Metrics[0].NumericValue != 1 || first.Metrics[0].NumericTotal == nil || *first.Metrics[0].NumericTotal != 3 {
+			t.Errorf("numeric metric fields not preserved: %+v", first.Metrics[0])
 		}
 		if second := report.ScanResults[1]; second.Variant != nil {
 			t.Errorf("expected nil variant on second result, got %q", *second.Variant)
@@ -2447,6 +2450,22 @@ func TestSecurityScanReportValidate(t *testing.T) {
 		report.ScanResults[0].Metrics[0].Label = ""
 		if err := report.validate("RedHatAI/test-model"); err == nil {
 			t.Fatal("expected error for metric missing label")
+		}
+	})
+
+	t.Run("invalid metric key is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Metrics[0].Key = new("Failed checks")
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for invalid metric key")
+		}
+	})
+
+	t.Run("negative numeric metric is rejected", func(t *testing.T) {
+		report := valid()
+		report.ScanResults[0].Metrics[0].NumericValue = new(int64(-1))
+		if err := report.validate("RedHatAI/test-model"); err == nil {
+			t.Fatal("expected error for negative numeric value")
 		}
 	})
 }
@@ -2648,6 +2667,9 @@ func TestCreateSecurityScanArtifact(t *testing.T) {
 		}
 		if metrics[0].LowerIsBetter == nil || !*metrics[0].LowerIsBetter {
 			t.Errorf("metrics[0].LowerIsBetter = %v, want true", metrics[0].LowerIsBetter)
+		}
+		if metrics[0].Key == nil || *metrics[0].Key != "critical" || metrics[0].NumericValue == nil || *metrics[0].NumericValue != 1 || metrics[0].NumericTotal == nil || *metrics[0].NumericTotal != 3 {
+			t.Errorf("numeric metric fields not stored: %+v", metrics[0])
 		}
 		if metrics[1].LowerIsBetter == nil || *metrics[1].LowerIsBetter {
 			t.Errorf("metrics[1].LowerIsBetter = %v, want false", metrics[1].LowerIsBetter)

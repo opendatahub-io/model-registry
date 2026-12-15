@@ -364,11 +364,27 @@ components:
         - value
         - lower_is_better
       properties:
+        key:
+          type: string
+          nullable: true
+          maxLength: 64
+          pattern: "^[a-z][a-z0-9_]*$"
+          description: Stable scanner-specific metric identifier, when provided.
         label:
           type: string
         value:
           type: string
           description: Metric value formatted as a string.
+        numeric_value:
+          type: integer
+          format: int64
+          nullable: true
+          description: Nonnegative numeric metric value, when provided by the scan summary.
+        numeric_total:
+          type: integer
+          format: int64
+          nullable: true
+          description: Nonnegative denominator for the numeric value, when applicable.
         lower_is_better:
           type: boolean
           nullable: true

@@ -49,6 +49,9 @@ func securityScanResponse(artifact *model.CatalogMetricsArtifact) (model.Securit
 			Label         string          `json:"label"`
 			Value         json.RawMessage `json:"value"`
 			LowerIsBetter *bool           `json:"lower_is_better"`
+			Key           *string         `json:"key"`
+			NumericValue  *int64          `json:"numeric_value"`
+			NumericTotal  *int64          `json:"numeric_total"`
 		}
 		if err := json.Unmarshal(data, &metrics); err != nil {
 			return model.SecurityScan{}, fmt.Errorf("parse security scan metrics: %w", err)
@@ -63,10 +66,20 @@ func securityScanResponse(artifact *model.CatalogMetricsArtifact) (model.Securit
 				}
 				value = number.String()
 			}
-			scan.Metrics = append(scan.Metrics, model.SecurityScanMetric{
+			scanMetric := model.SecurityScanMetric{
 				Label: metric.Label, Value: value,
 				LowerIsBetter: *model.NewNullableBool(metric.LowerIsBetter),
-			})
+			}
+			if metric.Key != nil {
+				scanMetric.SetKey(*metric.Key)
+			}
+			if metric.NumericValue != nil {
+				scanMetric.SetNumericValue(*metric.NumericValue)
+			}
+			if metric.NumericTotal != nil {
+				scanMetric.SetNumericTotal(*metric.NumericTotal)
+			}
+			scan.Metrics = append(scan.Metrics, scanMetric)
 		}
 	}
 	return scan, nil
