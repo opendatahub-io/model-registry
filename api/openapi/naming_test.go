@@ -42,7 +42,7 @@ var fieldNamingExceptions = map[string]map[string]bool{
 	"MetadataStringValue": {"string_value": true},
 	"MetadataStructValue": {"struct_value": true},
 	"SecurityScan":        {"scanned_at": true},
-	"SecurityScanMetric":  {"lower_is_better": true},
+	"SecurityScanMetric":  {"lower_is_better": true, "numeric_value": true, "numeric_total": true},
 }
 
 func TestV1SpecNamingConventions(t *testing.T) {
