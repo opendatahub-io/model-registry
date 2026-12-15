@@ -312,7 +312,7 @@ type securityScanReport struct {
 // knownSecurityScanSchemaVersions lists the report schema versions this loader
 // understands. Unknown versions skip the model's report (with a log) rather
 // than storing data this code may map incorrectly.
-var knownSecurityScanSchemaVersions = map[int]bool{1: true}
+var knownSecurityScanSchemaVersions = map[int]bool{1: true, 2: true}
 
 var securityScanMetricKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 

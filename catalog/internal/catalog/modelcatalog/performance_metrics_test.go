@@ -2384,6 +2384,14 @@ func TestSecurityScanReportValidate(t *testing.T) {
 		}
 	})
 
+	t.Run("version 2 report passes", func(t *testing.T) {
+		report := valid()
+		report.SchemaVersion = 2
+		if err := report.validate("RedHatAI/test-model"); err != nil {
+			t.Errorf("unexpected error for version 2: %v", err)
+		}
+	})
+
 	t.Run("model id match is case-insensitive", func(t *testing.T) {
 		if err := valid().validate("redhatai/Test-Model"); err != nil {
 			t.Errorf("unexpected error: %v", err)
@@ -2392,7 +2400,7 @@ func TestSecurityScanReportValidate(t *testing.T) {
 
 	t.Run("unknown schema_version is rejected", func(t *testing.T) {
 		report := valid()
-		report.SchemaVersion = 2
+		report.SchemaVersion = 3
 		if err := report.validate("RedHatAI/test-model"); err == nil {
 			t.Fatal("expected error for unknown schema_version")
 		}
