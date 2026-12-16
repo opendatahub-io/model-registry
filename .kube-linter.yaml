@@ -1,10 +1,10 @@
-# kube-linter configuration — candidate baseline, no checks excluded
+# kube-linter configuration for the Model Registry deployment profiles
 #
 # This repository includes application workloads and a controller. Container,
 # identity, image, probe, resource, network and RBAC checks apply to their
 # rendered Deployments, StatefulSets, Services and bindings. See
 # docs/kube-linter-assessment.md for per-profile findings and coverage limits.
-# No baseline checks are excluded to make current findings pass.
+# Resource annotations record the approved exceptions and their rationale.
 #
 # Attribution: OpenDataHub operator `.kube-linter.yaml`
 #   https://raw.githubusercontent.com/opendatahub-io/opendatahub-operator/4558b26044ce3ed76719e6fb3461357decb5a0b6/.kube-linter.yaml
@@ -35,14 +35,6 @@ checks:
     - "docker-sock"                       # No docker.sock mount (container escape)
     - "sensitive-host-mounts"             # No mounting /, /etc, /sys, /proc, etc.
     - "writable-host-mount"               # Host mounts must be readOnly
-    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
-    # The rendered workload containers omit readOnlyRootFilesystem. The owner
-    # requested no changes to deployment behavior; writable root filesystems are
-    # not proven necessary or safe. This excludes the check for every object in
-    # those profiles, including future objects; there is no equivalent guard
-    # there.
-    # Re-arm: remove no-read-only-root-fs from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "no-read-only-root-fs"              # Enforce readOnlyRootFilesystem
     # Fixture-proven on v0.8.3: silent when a container declares no
     # capabilities stanza at all; fires only on a declared stanza —
@@ -72,26 +64,11 @@ checks:
     # Prevents secret exposure through environment variables (visible in logs,
     # crashes, and process listings)
     - "env-var-secret"                    # No secrets in env vars (use secretKeyRef)
-    # catalog-base excludes this check: its Deployment supplies PGUSER,
-    # PGPASSWORD, and HF_API_KEY from SecretKeyRef (catalog/base/deployment.yaml).
-    # Scope: every object in catalog-base, including future workloads. This
-    # removes environment-secret exposure warnings there; no equivalent guard
-    # is provided for that profile. Other profiles retain the check.
-    # Re-arm: remove read-secret-from-env-var from catalog-base's assignment
-    # in scripts/lint-manifests.mk.
     - "read-secret-from-env-var"          # CIS 5.4.1: Prefer mounted secrets
 
     # ===========================================================================
     # SERVICE ACCOUNT SECURITY
     # ===========================================================================
-    # Profile exceptions: registry-db and catalog-base.
-    # The rendered registry database, catalog server, and catalog database do not
-    # declare dedicated service accounts. The owner requested no identity changes;
-    # effective runtime permissions are unknown. This suppresses
-    # default-service-account warnings for every object in those profiles,
-    # including future objects; no equivalent guard is established there.
-    # Re-arm: remove default-service-account from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "default-service-account"           # Don't use default SA (create dedicated)
     - "non-existent-service-account"      # Validate SA exists
 
@@ -101,77 +78,24 @@ checks:
     - "privileged-ports"                  # No ports < 1024 (require root)
     - "ssh-port"                          # Flag SSH exposure (port 22)
     - "exposed-services"                  # No NodePort/LoadBalancer (use Ingress)
-    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
-    # No matching NetworkPolicy appears in these renders. External platform
-    # policies are not established by this assessment. The owner requested no
-    # deployment-policy changes. This suppresses missing-network-isolation
-    # warnings for every object in those profiles, including future objects; no
-    # equivalent guard is established there.
-    # Re-arm: remove non-isolated-pod from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "non-isolated-pod"                  # Require NetworkPolicy
 
     # ===========================================================================
     # RELIABILITY & AVAILABILITY
     # ===========================================================================
-    # Profile exceptions: registry-db and catalog-base.
-    # The rendered MySQL and PostgreSQL workloads do not declare liveness probes.
-    # The owner requested no deployment behavior changes; runtime health is not
-    # established. This suppresses missing-liveness warnings for every object in
-    # those profiles, including future objects; no equivalent guard is established
-    # there.
-    # Re-arm: remove no-liveness-probe from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "no-liveness-probe"                 # Require liveness probes
-    # Profile exceptions: catalog-base.
-    # The rendered catalog PostgreSQL workload does not declare a readiness probe.
-    # The owner requested no deployment behavior changes; runtime readiness is not
-    # established. This suppresses missing-readiness warnings for every object in
-    # that profile, including future objects; no equivalent guard is established
-    # there.
-    # Re-arm: remove no-readiness-probe from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "no-readiness-probe"                # Require readiness probes
-    # Probe ports must be declared by the container (container.ports). The API
-    # accepts probes targeting undeclared ports — runtime-works-today,
-    # nothing-cross-checks-it. Fires on the feast operator manager container
-    # (probes target 8081; the kubebuilder scaffold never declared ports).
+    # Check that HTTP probe ports match ports declared by the container.
     - "liveness-port"                      # Liveness probe port must be container-declared
     - "readiness-port"                     # Readiness probe port must be container-declared
-    # ServiceMonitor selectors must resolve to a Service in the lint corpus —
-    # label or namespace drift breaks metric scraping silently. Endpoint port
-    # names are NOT validated against Service ports in v0.8.3. Clean on the
-    # feast module-operator rhoai render.
+    # Check that ServiceMonitor selectors match a Service in the rendered profile.
     - "dangling-servicemonitor"            # ServiceMonitor must resolve to a Service
-    # Profile exceptions: registry-db and catalog-base.
-    # The registry and catalog server and database manifests omit CPU requests.
-    # Values vary by deployment; no external injection is proven for these
-    # standalone profiles. This suppresses missing-CPU-requirement warnings for
-    # every object in those profiles, including future objects; no equivalent
-    # guard is established there.
-    # Re-arm: remove unset-cpu-requirements from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "unset-cpu-requirements"            # Require CPU requests/limits
-    # Profile exceptions: registry-db and catalog-base.
-    # The registry and catalog server and database manifests omit memory limits.
-    # Values vary by deployment; no external injection is proven for these
-    # standalone profiles. This suppresses missing-memory-requirement warnings for
-    # every object in those profiles, including future objects; no equivalent
-    # guard is established there.
-    # Re-arm: remove unset-memory-requirements from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "unset-memory-requirements"         # Require memory requests/limits
 
     # ===========================================================================
     # NAMESPACE ISOLATION
     # ===========================================================================
-    # registry-db and catalog-base exclude this check: their install guides
-    # supply the namespace using kubectl -n, which is absent from the render.
-    # Scope: all objects in those two profiles, including future workloads.
-    # This also removes detection of an explicitly default namespace there;
-    # no equivalent guard is provided for those profiles. Others retain it.
-    # Re-arm: remove use-namespace from both profile assignments in
-    # scripts/lint-manifests.mk when deployment namespaces are in the render.
     - "use-namespace"                     # CIS 5.7.1, 5.7.4: Don't use default namespace
 
     # ===========================================================================
@@ -198,14 +122,6 @@ checks:
     #     template: "latest-tag"
     #     params:
     #       BlockList: ["latest", "odh-stable"]
-    # Profile exceptions: registry-db, controller-base, controller-default, catalog-base, and ui-istio.
-    # The current renders use latest tags. The release instructions update some
-    # image references, but this does not prove all deployed images are pinned.
-    # This suppresses mutable-image-tag warnings for every object in those
-    # profiles, including future objects; no equivalent guard is established
-    # there.
-    # Re-arm: remove latest-tag from those profile assignments
-    # in scripts/lint-manifests.mk.
     - "latest-tag"                        # No 'latest' tag (use immutable tags)
 
 customChecks:

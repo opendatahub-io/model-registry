@@ -12,21 +12,15 @@
 # as producing no objects. The filter runs with --header-preprocess=false:
 # yq's default slurps a leading comment-only document into the first real
 # document's header, leaving the filter nothing to drop on exactly the
-# leading case (verified against pinned yq v4.54.3). Only tool reports
-# (plain-text findings, SARIF, diagnostics) use temporary files, deleted
-# on exit; the SARIF report is kept only in KUBE_LINTER_SARIF_DIR when
-# set, one file per profile (a slash-separated profile name flattens to
-# dashes in the file name).
+# leading case (verified against pinned yq v4.54.3). Temporary output
+# includes a plain-text report for display and a SARIF report to distinguish
+# lint findings from tool failures. Both are deleted on exit.
 # Renderer and filter stderr is never printed — Helm and Kustomize
 # diagnostics can quote chart values — a render failure reports a line
 # count only.
 #
-# Every go run pins GOTOOLCHAIN=auto: actions/setup-go exports
-# GOTOOLCHAIN=local (v6.0.0, unconditionally), which would turn the
-# toolchain switch a pinned module may need into a hard failure; with
-# auto, go prints the switching notice instead — a known diagnostic
-# this engine classifies below. The repo's own go.mod (when present)
-# still governs through the workflow's go-version-file setup.
+# Pin GOTOOLCHAIN=auto for the tool invocations so Go can switch toolchains
+# when a pinned module requires it.
 #
 # The profile registry (lint-manifests.mk) defines one make target per
 # profile and calls this engine; the engine itself never changes when
@@ -48,9 +42,6 @@ case "${KUBE_LINTER_FAIL_ON_FINDINGS-true}" in
   *) die "KUBE_LINTER_FAIL_ON_FINDINGS must be 'true' or 'false'" ;;
 esac
 
-if grep -qE '__PLACEHOLDER_[A-Z]' "${BASH_SOURCE[0]}"; then
-  die "specialize the lint template before running it"
-fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || die "cannot enter the repository root"
 [ -f "$config" ] || die "lint configuration file is missing"
 command -v go >/dev/null || die "Go is required"
@@ -60,19 +51,10 @@ command -v jq >/dev/null || die "jq is required"
 profile="$1"
 entry="$2"
 shift 2
-# Same shape the registry documents and the workflow validates: lowercase
-# alphanumeric segments with hyphens or underscores, optionally
-# slash-separated. The strict shape also keeps the flattened SARIF file
-# name inside the output directory — no `..` or absolute reach.
 profile_name_re='^[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$'
 [[ "$profile" =~ $profile_name_re ]] || die "invalid lint profile name"
 [ -f "$entry" ] ||
-  die "profile $profile entry is not a committed file ($entry); SARIF findings are attributed to the entry file"
-
-sarif_dir="${KUBE_LINTER_SARIF_DIR:-}"
-if [ -n "$sarif_dir" ]; then
-  mkdir -p -- "$sarif_dir" || die "cannot create the SARIF output directory"
-fi
+  die "profile $profile entry file does not exist ($entry)"
 
 text="$(mktemp "${TMPDIR:-/tmp}/kube-linter.XXXXXX")" || die "cannot create temporary report"
 report="$(mktemp "${TMPDIR:-/tmp}/kube-linter.XXXXXX")" || die "cannot create temporary report"
@@ -96,17 +78,6 @@ suppressed_summary() { # <label> <file>
     "$1" "$(wc -l < "$2" | tr -d '[:space:]')"
 }
 
-# The --exclude flag overrides exclusions in the config, so merge the
-# configured exclusions before adding profile-specific ones.
-profile_excludes="${KUBE_LINTER_PROFILE_EXCLUDES:-}"
-if [ -n "$profile_excludes" ]; then
-  configured_excludes="$(env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "github.com/mikefarah/yq/v4@$yq_version" \
-    eval -r '(.checks.exclude // []) | join(",")' "$config" 2>/dev/null)" || die "cannot read configured check exclusions"
-  if [ -n "$configured_excludes" ]; then
-    profile_excludes="$configured_excludes,$profile_excludes"
-  fi
-fi
-
 # Render, filter, and lint as one stream. The renderer and the filter
 # share a pipefail subshell: together they are the render stage, so
 # PIPESTATUS still carries exactly (render, lint) and the verified stream
@@ -121,14 +92,10 @@ set +e
     env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "github.com/mikefarah/yq/v4@$yq_version" \
       eval --header-preprocess=false 'select(. != null)' -
 ) 2> "$render_err" |
-  (
-    set -- --config "$config" --fail-if-no-objects-found --fail-on-invalid-resource \
-      --format plain --output "$text" --format sarif --output "$report"
-    if [ -n "$profile_excludes" ]; then
-      set -- "$@" --exclude "$profile_excludes"
-    fi
-    env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "golang.stackrox.io/kube-linter/cmd/kube-linter@$kube_linter_version" lint "$@" -
-  ) > "$lint_err" 2>&1
+  env GOFLAGS= GOWORK=off GOTOOLCHAIN=auto go run "golang.stackrox.io/kube-linter/cmd/kube-linter@$kube_linter_version" lint \
+    --config "$config" --fail-if-no-objects-found --fail-on-invalid-resource \
+    --format plain --output "$text" --format sarif --output "$report" - \
+    > "$lint_err" 2>&1
 statuses=("${PIPESTATUS[@]}")
 set -e
 render_status="${statuses[0]}"
@@ -217,46 +184,6 @@ case "$known:$status:$summary:$operational:$count" in
     ;;
 esac
 tool_log "$text"
-
-if [ -n "$sarif_dir" ]; then
-  # Results must point at files committed to the repository: the render is
-  # a stream that is never materialized, and Code Scanning can neither
-  # display nor fingerprint locations that reference it. The profile's
-  # entry file stands in for its rendered corpus — an approximation, as a
-  # render combines several source files. Every result in the profile
-  # would otherwise share the mapped file's line-1 hash, so two objects
-  # failing the same check would merge into a single alert (and a
-  # dismissal would apply to both); the primaryLocationLineHash partial
-  # fingerprint — the only key Code Scanning consumes, and one the upload
-  # action never overwrites — is built from the result's own rule ID,
-  # object identity, and finding message to keep them distinct: two
-  # results of the same check on one object, such as two privileged
-  # containers in a Deployment, share rule and object and differ only in
-  # the message. The message is the linter's phrasing, not a stable
-  # identifier — a reworded diagnostic in a future linter version
-  # re-fingerprints that check's results and opens fresh alerts. That is
-  # acceptable while the linter is version-pinned, and unavoidable:
-  # same-object results share startLine 1, so the message is the only
-  # per-result material kube-linter provides.
-  # One flat file per profile: a slash-separated name flattens to dashes
-  # so the SARIF directory stays a single level (the workflow uploads the
-  # directory) and no profile name can reach outside it. The Code
-  # Scanning category still uses the real profile name via
-  # automationDetails.id below.
-  sarif_name="${profile//\//-}"
-  jq --arg profile "$profile" --arg entry "$entry" '
-    def loc($k): [.locations[0].logicalLocations[]? | select(.kind == $k) | .name] | first // "";
-    .runs[0].automationDetails.id = "kube-linter/\($profile)/"
-    | .runs[0].results |= ((. // []) | map(
-        .partialFingerprints.primaryLocationLineHash =
-          ((.ruleId // "") + ":" + (loc("GVK/Kind") + "/" + loc("Object Namespace") + "/" + loc("Object Name"))
-            + ":" + ((.message.text // "") | gsub("\\s+"; " ")))
-        | .locations |= ((. // []) | map(.physicalLocation.artifactLocation.uri = $entry))))
-  ' "$report" > "$sarif_dir/$sarif_name.sarif" || die "cannot write the SARIF report"
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'sarif-ready=true\n' >> "$GITHUB_OUTPUT" || die "cannot publish the SARIF step output"
-  fi
-fi
 
 if [ "$findings_level" = ERROR ] && [ "$status" -eq 1 ]; then
   exit 1

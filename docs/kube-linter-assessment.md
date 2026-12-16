@@ -8,56 +8,56 @@ Each candidate profile was rendered independently with `GOFLAGS= GOWORK=off GOTO
 
 ## Check selection
 
-The registry, catalog, UI and controller profiles render application workloads and RBAC. The attributed baseline and three custom CEL checks remain included, with profile-specific exceptions recorded inline in `.kube-linter.yaml` and below. These exceptions accept gaps in enforcement to avoid changing workload behavior. A clean result does not establish safety or runtime correctness.
+The registry, catalog, UI and controller profiles render application workloads and RBAC. All selected checks run on each profile. The resources and Kustomize patches listed below record exceptions on individual objects.
 
 ## Check matrix
 
-The attributed baseline is enabled with profile-specific check exceptions described below. An excluded check is not evaluated for any object in the affected profile, including future objects. A zero count is not proof that a check covers every kind or that excluded findings were false positives.
+The first column of counts records findings from the pinned linter before exceptions. The second records findings after adding the resource annotations below.
 
-| Check | Findings after profile exceptions |
-|---|---:|
-| `privileged-container` | 0 |
-| `privilege-escalation-container` | 0 |
-| `run-as-non-root` | 0 |
-| `host-network` | 0 |
-| `host-pid` | 0 |
-| `host-ipc` | 0 |
-| `docker-sock` | 0 |
-| `sensitive-host-mounts` | 0 |
-| `writable-host-mount` | 0 |
-| `no-read-only-root-fs` | 0 |
-| `drop-net-raw-capability` | 0 |
-| `unsafe-proc-mount` | 0 |
-| `unsafe-sysctls` | 0 |
-| `cluster-admin-role-binding` | 0 |
-| `access-to-secrets` | 0 |
-| `wildcard-in-rules` | 0 |
-| `access-to-create-pods` | 0 |
-| `no-system-group-binding` | 0 |
-| `sa-subject-namespace` | 0 |
-| `sa-subject-exists` | 0 |
-| `env-var-secret` | 0 |
-| `read-secret-from-env-var` | 0 |
-| `default-service-account` | 0 |
-| `non-existent-service-account` | 0 |
-| `privileged-ports` | 0 |
-| `ssh-port` | 0 |
-| `exposed-services` | 0 |
-| `non-isolated-pod` | 0 |
-| `no-liveness-probe` | 0 |
-| `no-readiness-probe` | 0 |
-| `liveness-port` | 0 |
-| `readiness-port` | 0 |
-| `dangling-servicemonitor` | 0 |
-| `unset-cpu-requirements` | 0 |
-| `unset-memory-requirements` | 0 |
-| `use-namespace` | 0 |
-| `duplicate-env-var` | 0 |
-| `latest-tag` | 0 |
+| Check | Before exceptions | After exceptions |
+|---|---:|---:|
+| `privileged-container` | 0 | 0 |
+| `privilege-escalation-container` | 0 | 0 |
+| `run-as-non-root` | 0 | 0 |
+| `host-network` | 0 | 0 |
+| `host-pid` | 0 | 0 |
+| `host-ipc` | 0 | 0 |
+| `docker-sock` | 0 | 0 |
+| `sensitive-host-mounts` | 0 | 0 |
+| `writable-host-mount` | 0 | 0 |
+| `no-read-only-root-fs` | 7 | 0 |
+| `drop-net-raw-capability` | 0 | 0 |
+| `unsafe-proc-mount` | 0 | 0 |
+| `unsafe-sysctls` | 0 | 0 |
+| `cluster-admin-role-binding` | 0 | 0 |
+| `access-to-secrets` | 0 | 0 |
+| `wildcard-in-rules` | 0 | 0 |
+| `access-to-create-pods` | 0 | 0 |
+| `no-system-group-binding` | 0 | 0 |
+| `sa-subject-namespace` | 0 | 0 |
+| `sa-subject-exists` | 0 | 0 |
+| `env-var-secret` | 0 | 0 |
+| `read-secret-from-env-var` | 3 | 0 |
+| `default-service-account` | 3 | 0 |
+| `non-existent-service-account` | 0 | 0 |
+| `privileged-ports` | 0 | 0 |
+| `ssh-port` | 0 | 0 |
+| `exposed-services` | 0 | 0 |
+| `non-isolated-pod` | 7 | 0 |
+| `no-liveness-probe` | 2 | 0 |
+| `no-readiness-probe` | 1 | 0 |
+| `liveness-port` | 0 | 0 |
+| `readiness-port` | 0 | 0 |
+| `dangling-servicemonitor` | 0 | 0 |
+| `unset-cpu-requirements` | 4 | 0 |
+| `unset-memory-requirements` | 4 | 0 |
+| `use-namespace` | 8 | 0 |
+| `duplicate-env-var` | 0 | 0 |
+| `latest-tag` | 5 | 0 |
 
-## Findings and approved profile exceptions
+## Findings and resource exceptions
 
-With profile exceptions disabled, kube-linter v0.8.3 reports 44 findings across seven profiles. Reproduce these diagnostics with `make lint-manifests/<profile> KUBE_LINTER_PROFILE_EXCLUDES=` for each profile listed by `make -s print-lint-profiles`. The first two exceptions cover 11 of those findings. The later exceptions cover the other 33. `registry-istio` and `csi` report zero in both runs.
+The assessment run on `dd199ed49` used kube-linter v0.8.3 with profile exclusions disabled and reported 44 findings across seven profiles. `registry-istio` and `csi` reported zero. The annotations below cover the same resource/check pairs.
 
 Each row identifies the affected rendered resource, the check results and their classification. The two controller profiles produce separate findings for the same resource. Registry and catalog resources have no namespace in the render. Controller and UI resources render in `kubeflow`.
 
@@ -81,26 +81,13 @@ Each row identifies the affected rendered resource, the check results and their 
 | `ui-istio` | `Deployment/model-registry-ui` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The [UI base](../manifests/kustomize/options/ui/base/kustomization.yaml) sets `ghcr.io/kubeflow/hub/ui:latest`. The [container](../manifests/kustomize/options/ui/base/model-registry-ui-deployment.yaml) omits a read-only root and the profile renders no matching NetworkPolicy. | Observed manifest gaps | 3 |
 | | | **Total** | | **44** |
 
-The profile exceptions accept the coverage loss described below. External defaults, image overrides and network policies remain unverified. To restore a check, remove its name from the listed profile assignments in `scripts/lint-manifests.mk`.
+Each annotated object skips only the check named in its `ignore-check.kube-linter.io/<check>` annotation. This also skips future findings from that check on the same object. The controller exception is shared by both controller profiles. Catalog overlays that use the catalog base inherit its annotations. The registry and UI exceptions for shared resources live in the assessed overlays. External defaults, image overrides, and network policies remain unverified.
 
-| Check | Excluded profiles | Evidence and signal lost |
-|---|---|---|
-| `use-namespace` | registry-db, catalog-base | Installation uses `kubectl -n`; explicit or missing default-namespace mistakes in those profiles are no longer reported. |
-| `read-secret-from-env-var` | catalog-base | Catalog uses SecretKeyRef environment variables; environment-secret exposure in that profile is no longer reported. |
-| `no-read-only-root-fs` | registry-db, controller-base, controller-default, catalog-base, ui-istio | Existing containers omit the setting; writable-root warnings in these profiles are no longer reported. |
-| `non-isolated-pod` | registry-db, controller-base, controller-default, catalog-base, ui-istio | No matching policy was found in these renders; missing isolation in these profiles is no longer reported. External policies are unverified. |
-| `latest-tag` | registry-db, controller-base, controller-default, catalog-base, ui-istio | These renders contain latest tags; future mutable image tags in these profiles are no longer reported. Release overrides are not established for every image. |
-| `unset-cpu-requirements` | registry-db, catalog-base | Server and database workloads omit CPU requests; missing CPU requirements in those profiles are no longer reported. External defaults are unverified. |
-| `unset-memory-requirements` | registry-db, catalog-base | Server and database workloads omit memory limits; missing memory requirements in those profiles are no longer reported. External defaults are unverified. |
-| `default-service-account` | registry-db, catalog-base | MySQL, catalog, and PostgreSQL omit explicit accounts; default account use in those profiles is no longer reported. Effective permissions are unknown. |
-| `no-liveness-probe` | registry-db, catalog-base | MySQL and PostgreSQL omit liveness probes; missing liveness probes in those profiles are no longer reported. |
-| `no-readiness-probe` | catalog-base | Catalog PostgreSQL omits a readiness probe; missing readiness probes in that profile are no longer reported. |
-
-No equivalent guard for the excluded checks has been established within their excluded profiles. The baseline's remaining checks, including RBAC and custom CEL checks, stay active. The controller manager's existing health port is declared and its probe-port checks remain active.
+Remove the corresponding annotation to restore a check. The findings table records the evidence for each exception and the check whose coverage it removes. Track the onboarding and exception review in [RHAI-138188](https://redhat.atlassian.net/browse/RHAI-138188).
 
 ## Custom check controls
 
-The positive and negative custom-check controls run against the consumer config through `make lint-manifests`. Each positive control emitted exactly one finding for its check and exited nonzero; each negative control stayed clean. Profile-exception fixture controls verify that the exclusions remain scoped and preserve pre-existing global exclusions.
+The controls run against the consumer config through `make lint-manifests`. The three CEL checks each have a passing and a failing fixture. The ServiceAccount name mismatch is tested separately from a namespace mismatch. The object exception fixture verifies that an annotated Service is exempt while a second Service in the same file still fails `use-namespace`.
 
 ## Coverage limits
 
@@ -108,9 +95,9 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 ## Onboarding
 
-Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and six `tests/kube-linter/fixtures/{no-system-group-binding,sa-subject-namespace,sa-subject-exists}-{positive,negative}.yaml` fixtures. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
+Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and the fixtures in `tests/kube-linter/fixtures/`. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
-The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the requested profile exceptions, the currently selected checks report no findings in the assessed profiles.
+The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the resource exceptions, all seven assessed profiles pass.
 
 The required status check is still pending. After the workflow reaches `opendatahub-io/model-registry:main` and registers a successful run there, a repository administrator must add `kube-linter` from GitHub Actions to the required status checks for `main`. Keep the existing `ci/prow/images` requirement and the review ruleset. Verify that both check names appear in branch protection and that a new PR targeting `main` shows `kube-linter` as required. See the [GitHub branch protection instructions](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule).
 

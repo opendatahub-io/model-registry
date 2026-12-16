@@ -2,6 +2,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: model-registry-db
+  annotations:
+    ignore-check.kube-linter.io/use-namespace: "The documented install command supplies the destination namespace with kubectl -n."
   labels:
     component: db
 spec:
