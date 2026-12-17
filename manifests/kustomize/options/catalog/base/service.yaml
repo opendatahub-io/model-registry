@@ -6,8 +6,6 @@ metadata:
     app.kubernetes.io/component: server
     app.kubernetes.io/part-of: model-catalog
   name: model-catalog
-  annotations:
-    ignore-check.kube-linter.io/use-namespace: "The documented install command supplies the destination namespace with kubectl -n."
 spec:
   selector:
     app.kubernetes.io/part-of: model-catalog

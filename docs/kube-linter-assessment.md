@@ -1,6 +1,6 @@
 # kube-linter manifest assessment
 
-Consumer checkout: 8b10491aa16f10b2b392e79998b347445ab7cb93. Skill: b48118329104bc2d2f4707dd0dd8dbc884e402d6. Operator reference: opendatahub-io/model-registry-operator 094a58c0cac80558645a1621f1771db7074d562f, internal/controller/config/defaults.go:43 (embedded catalog templates). This does not establish release-specific operator deployment scope.
+Deployment baseline on ODH `main`: [`5f277f395`](https://github.com/opendatahub-io/model-registry/commit/5f277f39587831c13af59f8d3e2d85fa74d0b3d4). Skill: b48118329104bc2d2f4707dd0dd8dbc884e402d6. Operator reference: opendatahub-io/model-registry-operator 094a58c0cac80558645a1621f1771db7074d562f, internal/controller/config/defaults.go:43 (embedded catalog templates). This does not establish release-specific operator deployment scope.
 
 ## Reproduction
 
@@ -8,7 +8,7 @@ Each candidate profile was rendered independently with `GOFLAGS= GOWORK=off GOTO
 
 ## Check selection
 
-The registry, catalog, UI and controller profiles render application workloads and RBAC. All selected checks run on each profile. The resources and Kustomize patches listed below record exceptions on individual objects.
+The registry, catalog, UI and controller profiles render application workloads and RBAC. All selected checks run on each profile. The lint-only Kustomizations in `tests/kube-linter/profiles/` add exceptions to individual resources after composing the deployment roots.
 
 ## Check matrix
 
@@ -46,8 +46,8 @@ The first column of counts records findings from the pinned linter before except
 | `non-isolated-pod` | 7 | 0 |
 | `no-liveness-probe` | 2 | 0 |
 | `no-readiness-probe` | 1 | 0 |
-| `liveness-port` | 0 | 0 |
-| `readiness-port` | 0 | 0 |
+| `liveness-port` | 2 | 0 |
+| `readiness-port` | 2 | 0 |
 | `dangling-servicemonitor` | 0 | 0 |
 | `unset-cpu-requirements` | 4 | 0 |
 | `unset-memory-requirements` | 4 | 0 |
@@ -57,7 +57,7 @@ The first column of counts records findings from the pinned linter before except
 
 ## Findings and resource exceptions
 
-The assessment run on `dd199ed49` used kube-linter v0.8.3 with profile exclusions disabled and reported 44 findings across seven profiles. `registry-istio` and `csi` reported zero. The annotations below cover the same resource/check pairs.
+Rendering the deployment roots at the ODH `main` baseline with kube-linter v0.8.3 reports 48 findings across seven profiles. `registry-istio` and `csi` report zero. Each controller profile contributes two probe-port findings because its HTTP probes use port 8081 and the manager does not declare that container port.
 
 Each row identifies the affected rendered resource, the check results and their classification. The two controller profiles produce separate findings for the same resource. Registry and catalog resources have no namespace in the render. Controller and UI resources render in `kubeflow`.
 
@@ -71,6 +71,7 @@ Each row identifies the affected rendered resource, the check results and their 
 | `registry-db` | `Deployment/model-registry-deployment` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The [registry container](../manifests/kustomize/base/model-registry-deployment.yaml) uses `quay.io/opendatahub/model-registry:latest` and omits a read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 5 |
 | `controller-base` | `Deployment/controller-controller-manager` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The [manager container](../manifests/kustomize/options/controller/manager/manager.yaml) uses `ghcr.io/kubeflow/hub/controller:latest` and omits a read-only root. The [default Kustomization](../manifests/kustomize/options/controller/default/kustomization.yaml) leaves the metrics policy opt-in. | Observed manifest gaps | 3 |
 | `controller-default` | `Deployment/controller-controller-manager` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The installer root renders the same image and security context with no matching NetworkPolicy. | Observed manifest gaps | 3 |
+| `controller-base`, `controller-default` | `Deployment/controller-controller-manager` | `liveness-port` and `readiness-port`. The [manager](../manifests/kustomize/options/controller/manager/manager.yaml) binds `:8081`, and both probes target 8081. The shipped container omits the matching `containerPort` declaration. Each check fires in both profiles. | Observed manifest gaps | 4 |
 | `catalog-base` | `Service/model-catalog` | `use-namespace`. The [install command](../manifests/kustomize/options/catalog/README.md#deployment) supplies it with `-n`. | Render limitation | 1 |
 | `catalog-base` | `Service/model-catalog-postgres` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
 | `catalog-base` | `Deployment/model-catalog-server` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
@@ -79,11 +80,11 @@ Each row identifies the affected rendered resource, the check results and their 
 | `catalog-base` | `StatefulSet/model-catalog-postgres` | `use-namespace`. The install command supplies the namespace. | Render limitation | 1 |
 | `catalog-base` | `StatefulSet/model-catalog-postgres` | `default-service-account`, `no-liveness-probe`, `no-readiness-probe`, `no-read-only-root-fs`, `non-isolated-pod`, `unset-cpu-requirements`, `unset-memory-requirements`. The [PostgreSQL pod template](../manifests/kustomize/options/catalog/base/postgres-statefulset.yaml) omits an explicit service account, both probes, read-only root, CPU request and memory limit. The profile renders no matching NetworkPolicy. | Observed manifest gaps | 7 |
 | `ui-istio` | `Deployment/model-registry-ui` | `latest-tag`, `no-read-only-root-fs`, `non-isolated-pod`. The [UI base](../manifests/kustomize/options/ui/base/kustomization.yaml) sets `ghcr.io/kubeflow/hub/ui:latest`. The [container](../manifests/kustomize/options/ui/base/model-registry-ui-deployment.yaml) omits a read-only root and the profile renders no matching NetworkPolicy. | Observed manifest gaps | 3 |
-| | | **Total** | | **44** |
+| | | **Total** | | **48** |
 
-Each annotated object skips only the check named in its `ignore-check.kube-linter.io/<check>` annotation. This also skips future findings from that check on the same object. The controller exception is shared by both controller profiles. Catalog overlays that use the catalog base inherit its annotations. The registry and UI exceptions for shared resources live in the assessed overlays. External defaults, image overrides, and network policies remain unverified.
+Each annotated object skips only the check named in its `ignore-check.kube-linter.io/<check>` annotation. This also skips future findings from that check on the same object. Both controller lint profiles use the same exception component. The deployment roots render independently of these lint patches. The probe-port annotations skip port declaration checks on this controller Deployment. Remove them when the shipped manager declares the probe port. External defaults, image overrides, and network policies remain unverified.
 
-Remove the corresponding annotation to restore a check. The findings table records the evidence for each exception and the check whose coverage it removes. Track the onboarding and exception review in [RHAI-138188](https://redhat.atlassian.net/browse/RHAI-138188).
+Remove the corresponding annotation from the lint-only patch to restore a check. The findings table records the evidence for each exception and the check whose coverage it removes. Track the onboarding and exception review in [RHAI-138188](https://redhat.atlassian.net/browse/RHAI-138188).
 
 ## Custom check controls
 
@@ -95,7 +96,7 @@ The covered inputs are listed below. Runtime-generated objects and externally ow
 
 ## Onboarding
 
-Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, and the fixtures in `tests/kube-linter/fixtures/`. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
+Onboarding paths: `.kube-linter.yaml`, `scripts/lint-manifests.sh`, `scripts/lint-manifests.mk`, `.github/workflows/kube-linter.yml`, `docs/kube-linter-assessment.md`, `tests/kube-linter/custom-checks.sh`, the fixtures in `tests/kube-linter/fixtures/`, and the lint Kustomizations in `tests/kube-linter/profiles/`. Modified paths: `Makefile`, `Dockerfile.odh`, `cmd/csi/Dockerfile.csi`. The Dockerfiles need the included registry before invoking Make. Manifest fixes require a separate review and approval.
 
 The canonical local and CI command is `make lint-manifests`. Findings, render failures, and operational errors fail by default. After the resource exceptions, all seven assessed profiles pass.
 
@@ -118,8 +119,15 @@ Unverified exclusions are coverage limits, not proof that a profile is never dep
 
 ### Kustomize render inputs
 
-Inputs are recursively referenced existing files; generator env files are names only, with no values. These roots were approved for coverage.
-57 distinct referenced files across 7 approved profiles.
+The seven deployment roots below reference 57 distinct files. The inventory lists generator env files by name. `registry-istio` and `csi` render their deployment roots directly. The other profiles use these lint entry points and the same deployment inputs listed below.
+
+- `tests/kube-linter/profiles/registry-db/kustomization.yaml`
+- `tests/kube-linter/profiles/controller-base/kustomization.yaml`
+- `tests/kube-linter/profiles/controller-default/kustomization.yaml`
+- `tests/kube-linter/profiles/catalog-base/kustomization.yaml`
+- `tests/kube-linter/profiles/ui-istio/kustomization.yaml`
+
+Both controller entry points include `tests/kube-linter/profiles/controller-exceptions/kustomization.yaml`.
 
 ### overlays/db
 

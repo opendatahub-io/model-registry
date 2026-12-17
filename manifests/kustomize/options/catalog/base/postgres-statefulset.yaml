@@ -2,15 +2,6 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: model-catalog-postgres
-  annotations:
-    ignore-check.kube-linter.io/use-namespace: "The documented install command supplies the destination namespace with kubectl -n."
-    ignore-check.kube-linter.io/default-service-account: "This workload uses the namespace default identity. A dedicated account requires validating required permissions."
-    ignore-check.kube-linter.io/no-liveness-probe: "Validate probe timing through database initialization and recovery before enabling automatic restarts."
-    ignore-check.kube-linter.io/no-readiness-probe: "Validate a readiness probe during database initialization and recovery before adopting it."
-    ignore-check.kube-linter.io/no-read-only-root-fs: "The container currently permits root filesystem writes. Validate required write paths before making it read-only."
-    ignore-check.kube-linter.io/non-isolated-pod: "This install supplies no matching NetworkPolicy. Permit supported traffic before adding isolation."
-    ignore-check.kube-linter.io/unset-cpu-requirements: "CPU requests depend on the target deployment. Establish a supported request before enforcing one here."
-    ignore-check.kube-linter.io/unset-memory-requirements: "Memory limits depend on the target deployment. Establish a supported limit before enforcing one here."
   labels:
     component: model-catalog-server
 spec:

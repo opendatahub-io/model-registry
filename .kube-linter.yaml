@@ -4,7 +4,8 @@
 # identity, image, probe, resource, network and RBAC checks apply to their
 # rendered Deployments, StatefulSets, Services and bindings. See
 # docs/kube-linter-assessment.md for per-profile findings and coverage limits.
-# Resource annotations record the approved exceptions and their rationale.
+# Lint-only Kustomizations in tests/kube-linter/profiles/ add per-resource
+# exception annotations and document their rationale.
 #
 # Attribution: OpenDataHub operator `.kube-linter.yaml`
 #   https://raw.githubusercontent.com/opendatahub-io/opendatahub-operator/4558b26044ce3ed76719e6fb3461357decb5a0b6/.kube-linter.yaml

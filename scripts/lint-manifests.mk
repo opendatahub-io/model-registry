@@ -4,24 +4,24 @@ LINT_PROFILES := registry-db controller-base controller-default catalog-base ui-
 .PHONY: lint-manifests print-lint-profiles $(addprefix lint-manifests/,$(LINT_PROFILES))
 
 lint-manifests/registry-db:
-	bash ./scripts/lint-manifests.sh registry-db manifests/kustomize/overlays/db/kustomization.yaml \
-	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/overlays/db
+	bash ./scripts/lint-manifests.sh registry-db tests/kube-linter/profiles/registry-db/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm tests/kube-linter/profiles/registry-db
 
 lint-manifests/controller-base:
-	bash ./scripts/lint-manifests.sh controller-base manifests/kustomize/options/controller/overlays/base/kustomization.yaml \
-	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/controller/overlays/base
+	bash ./scripts/lint-manifests.sh controller-base tests/kube-linter/profiles/controller-base/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm tests/kube-linter/profiles/controller-base
 
 lint-manifests/controller-default:
-	bash ./scripts/lint-manifests.sh controller-default manifests/kustomize/options/controller/default/kustomization.yaml \
-	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/controller/default
+	bash ./scripts/lint-manifests.sh controller-default tests/kube-linter/profiles/controller-default/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm tests/kube-linter/profiles/controller-default
 
 lint-manifests/catalog-base:
-	bash ./scripts/lint-manifests.sh catalog-base manifests/kustomize/options/catalog/base/kustomization.yaml \
-	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/catalog/base
+	bash ./scripts/lint-manifests.sh catalog-base tests/kube-linter/profiles/catalog-base/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm tests/kube-linter/profiles/catalog-base
 
 lint-manifests/ui-istio:
-	bash ./scripts/lint-manifests.sh ui-istio manifests/kustomize/options/ui/overlays/istio/kustomization.yaml \
-	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm manifests/kustomize/options/ui/overlays/istio
+	bash ./scripts/lint-manifests.sh ui-istio tests/kube-linter/profiles/ui-istio/kustomization.yaml \
+	  sigs.k8s.io/kustomize/kustomize/v5@v5.5.0 build --enable-helm tests/kube-linter/profiles/ui-istio
 
 lint-manifests/registry-istio:
 	bash ./scripts/lint-manifests.sh registry-istio manifests/kustomize/options/istio/kustomization.yaml \

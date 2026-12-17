@@ -35,16 +35,6 @@ resources:
 
 # Uncomment the patches line if you enable Metrics, and/or are using webhooks and cert-manager
 patches:
-- patch: |-
-    apiVersion: apps/v1
-    kind: Deployment
-    metadata:
-      name: controller-manager
-      namespace: system
-      annotations:
-        ignore-check.kube-linter.io/latest-tag: "The controller deploy target sets the manager image tag. The source manifest carries the rolling tag."
-        ignore-check.kube-linter.io/no-read-only-root-fs: "The container currently permits root filesystem writes. Validate required write paths before making it read-only."
-        ignore-check.kube-linter.io/non-isolated-pod: "The metrics NetworkPolicy is opt-in. Review the install traffic requirements before enabling it by default."
 # [METRICS] The following patch will enable the metrics endpoint using HTTPS and the port :8443.
 # More info: https://book.kubebuilder.io/reference/metrics
 - path: manager_metrics_patch.yaml
