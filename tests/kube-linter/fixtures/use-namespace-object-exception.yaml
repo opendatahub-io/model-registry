@@ -1,0 +1,18 @@
+# Both Services omit a namespace. Only the unannotated Service should fail.
+apiVersion: v1
+kind: Service
+metadata:
+  name: annotated-service
+  annotations:
+    ignore-check.kube-linter.io/use-namespace: "The installer supplies the namespace."
+spec:
+  ports:
+  - port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unannotated-service
+spec:
+  ports:
+  - port: 8080

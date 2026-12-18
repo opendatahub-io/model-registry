@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+- ../../../../manifests/kustomize/options/ui/overlays/istio
+
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: model-registry-ui
+      namespace: kubeflow
+      annotations:
+        ignore-check.kube-linter.io/latest-tag: "The UI base uses a rolling image. The release procedure substitutes a versioned image."
+        ignore-check.kube-linter.io/no-read-only-root-fs: "The container currently permits root filesystem writes. Validate required write paths before making it read-only."
+        ignore-check.kube-linter.io/non-isolated-pod: "This install supplies no matching NetworkPolicy. Permit supported traffic before adding isolation."
