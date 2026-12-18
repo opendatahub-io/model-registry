@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: controller-controller-manager
+      namespace: kubeflow
+      annotations:
+        ignore-check.kube-linter.io/latest-tag: "The controller deploy target sets the manager image tag. The source manifest carries the rolling tag."
+        ignore-check.kube-linter.io/no-read-only-root-fs: "The container currently permits root filesystem writes. Validate required write paths before making it read-only."
+        ignore-check.kube-linter.io/non-isolated-pod: "The metrics NetworkPolicy is opt-in. Review the install traffic requirements before enabling it by default."
+        ignore-check.kube-linter.io/liveness-port: "The manager binds port 8081 for liveness. Remove this exception once upstream declares that container port."
+        ignore-check.kube-linter.io/readiness-port: "The manager binds port 8081 for readiness. Remove this exception once upstream declares that container port."

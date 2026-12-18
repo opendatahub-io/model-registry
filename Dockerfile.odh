@@ -15,6 +15,7 @@ USER root
 COPY ["Makefile", "main.go", ".openapi-generator-ignore", "openapitools.json", "./"]
 
 # Copy rest of the source
+COPY scripts/lint-manifests.mk scripts/lint-manifests.mk
 COPY bin/ bin/
 COPY cmd/ cmd/
 COPY api/ api/
