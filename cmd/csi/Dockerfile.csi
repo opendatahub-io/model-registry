@@ -12,6 +12,7 @@ COPY ["pkg/openapi/go.mod", "pkg/openapi/"]
 RUN cd cmd/csi && go mod download
 
 COPY Makefile .
+COPY scripts/lint-manifests.mk scripts/lint-manifests.mk
 COPY cmd/csi/ cmd/csi/
 COPY pkg/openapi/ pkg/openapi/
 
